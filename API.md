@@ -1,0 +1,331 @@
+# MercaCount: referencia de la API (para el frontend)
+
+> **Estado:** documentado leyendo el código del backend. El backend aún no se ha compilado ni ejecutado, así que
+> cualquier comportamiento marcado con ⚠️ es una deducción del código y hay que confirmarlo con una petición real.
+> Cuando lo pruebes, corrige este documento si algo no coincide.
+
+Cubre las Fases 0 a 3 (autenticación, perfil, listas, miembros, invitaciones, catálogo, artículos, pedidos y saldos).
+Las notificaciones push aún no existen.
+
+## 1. Convenciones generales
+
+- **URL base:** `http://localhost:8080` en local. Todas las rutas empiezan por `/api`.
+- **Formato:** JSON (`Content-Type: application/json`) en peticiones y respuestas correctas.
+- **Autenticación:** `Authorization: Bearer <token>` en todo `/api/**` salvo `/api/auth/**`.
+- **IDs:** números enteros en JSON (`1`, `42`). Los códigos de invitación son texto.
+- **Fechas:** ISO-8601 en UTC, p. ej. `"2026-11-29T00:08:43.219Z"` ⚠️.
+- **Importes:** siempre en **céntimos enteros** (`945` = 9,45 €). Divide entre 100 solo para mostrarlos.
+- **Paginación:** `page` empieza en 0; `size` por defecto 20 y máximo 50.
+- **Límite de peticiones:** 100 por minuto por IP. Al superarlo responde `429` con `{"error": "Too many requests. Please try again later."}`
+  (es la única respuesta de error que viene en JSON).
+- **CORS:** permitidos `http://localhost`, `http://localhost:*` y `capacitor://localhost`, más lo que se configure en
+  `CORS_ALLOWED_ORIGINS` (lista separada por comas). Métodos: GET, POST, PUT, PATCH, DELETE, OPTIONS.
+  Cabeceras permitidas: `Authorization`, `Content-Type`, `Accept`, `Origin`.
+  ⚠️ En Android, Capacitor 6 o superior sirve la app desde `https://localhost` por defecto: añádelo a
+  `CORS_ALLOWED_ORIGINS` (o fija `androidScheme: 'http'` en Capacitor). Añade también el dominio donde publiques la web/PWA.
+
+### Errores
+
+Los errores **no son JSON**: el cuerpo es un texto con el mensaje. Léelo siempre como texto (`response.text()`),
+no con `response.json()`, y no dependas del `Content-Type` ⚠️.
+
+| Código | Cuándo |
+|---|---|
+| 400 | Validación o regla de negocio (el texto explica el motivo) |
+| 401 | Solo en `POST /api/auth/refresh` con refresh token inválido, caducado o ya usado |
+| 403 | Permiso denegado (texto con el motivo), credenciales incorrectas en login, o **token de acceso ausente, caducado o inválido** (en este último caso el cuerpo viene vacío) ⚠️ |
+| 404 | Recurso inexistente **o que no es tuyo** (p. ej. una lista de la que no eres miembro) |
+| 409 | Email ya registrado |
+| 429 | Demasiadas peticiones |
+| 503 | Catálogo no disponible (se está descargando, o Mercadona no responde) |
+| 500 | Error inesperado; ver "Peculiaridades" |
+
+Errores de validación de campos (400): texto con una línea por campo, p. ej.
+`Field: name - The name is required;` (separadas por salto de línea).
+
+## 2. Sesión: cómo gestionarla en el frontend
+
+1. `POST /api/auth/login` devuelve `token` (acceso) y `refreshToken`. Guarda ambos.
+2. Envía `Authorization: Bearer <token>` en cada petición.
+3. Cuando una petición a `/api/**` devuelva **403 con cuerpo vacío**, el token de acceso ha caducado (vida corta: usa
+   `expiresInMs` de la respuesta; el valor por defecto del backend es de 5 minutos y `.env.example` pone 15).
+   Llama a `POST /api/auth/refresh` **una sola vez** y repite la petición original.
+4. El refresh **rota**: la respuesta trae un `refreshToken` nuevo y el anterior deja de valer. Guarda siempre el nuevo.
+   Si dos peticiones refrescan a la vez, la segunda fallará con 401: serializa el refresco (una única promesa en curso).
+5. Si el refresh devuelve 401, la sesión terminó: borra los tokens y lleva al usuario al login.
+6. Un 403 **con texto** es un permiso denegado real (p. ej. "Only the creator can delete the list"), no un token caducado.
+7. Logout: `POST /api/auth/logout` con el refresh token y borra los tokens en el cliente. Siempre responde 200.
+
+Vida del refresh token: 30 días por defecto. Los enlaces de verificación de email caducan a las 24 h.
+
+## 3. Autenticación (`/api/auth`, sin token)
+
+### Contraseña
+8–20 caracteres, al menos una minúscula, una mayúscula, un dígito y un símbolo (carácter no alfanumérico; el guion bajo
+no cuenta), sin espacios. Email: 8–40 caracteres. Valida esto en el formulario para ahorrar peticiones.
+
+### `POST /api/auth/register`
+```json
+{ "email": "usuario@example.com", "password": "Password123!" }
+```
+- `201` texto: `User registered. Please check your email to confirm your account.`
+- `409` si el email ya existe y está verificado.
+- Si el email existe **sin verificar**, vuelve a responder `201`, **sustituye la contraseña** y reenvía el correo.
+- `400` si falla la validación.
+
+### Verificación de email
+El correo contiene un enlace `FRONTEND_BASE_URL/confirm-email?token=<token>`. **El frontend debe tener esa ruta**, leer
+el `token` y llamar a:
+
+`GET /api/auth/confirm-email?token=<token>` → `200` `Email confirmed successfully`, o `400` si el token no existe, ya se
+usó o caducó. **Sin verificar el email no se puede iniciar sesión.**
+
+### `POST /api/auth/login`
+Mismo cuerpo que el registro. `200`:
+```json
+{
+  "token": "eyJ...",
+  "refreshToken": "eyJ...",
+  "tokenType": "Bearer",
+  "expiresInMs": 300000,
+  "refreshExpiresInMs": 2592000000,
+  "email": "usuario@example.com"
+}
+```
+(El token de acceso también llega en la cabecera `Authorization: Bearer ...`).
+- Credenciales incorrectas: `403` con texto (p. ej. `Bad credentials`).
+- Email sin verificar: ⚠️ por el código responde **`500`** con un texto que contiene `User is disabled`. Hasta que se
+  corrija en el backend, el frontend puede detectar ese texto y mostrar "Confirma tu email".
+
+### `POST /api/auth/google`
+```json
+{ "token": "<ID token de Google>" }
+```
+`200` con la misma respuesta que el login. Si el email no existía, se crea la cuenta ya verificada y sin contraseña
+ni nombre visible. Token inválido: `403`.
+
+### `POST /api/auth/refresh`
+```json
+{ "refreshToken": "eyJ..." }
+```
+`200` con la misma estructura que el login (token y refresh nuevos). `401` con texto si es inválido, caducado, revocado
+o ya usado.
+
+### `POST /api/auth/logout`
+```json
+{ "refreshToken": "eyJ..." }
+```
+`200` texto. Es idempotente: no falla aunque el token ya no valga.
+
+### `GET /api/auth/login`
+Comprobar sesión. Con token válido: `200` con el email como texto. Sin él: `403`.
+
+## 4. Perfil (`/api/me`)
+
+### `GET /api/me` → 200
+```json
+{ "id": 1, "email": "usuario@example.com", "displayName": null, "postalCode": null, "emailVerified": true }
+```
+
+### `PATCH /api/me`
+Campos opcionales; los omitidos o `null` no se modifican (no se puede borrar un valor ya guardado).
+```json
+{ "displayName": "Frank", "postalCode": "08201" }
+```
+- `displayName`: 1–50 caracteres.
+- `postalCode`: 5 dígitos. Si cambia, el backend comprueba con Mercadona que reparte allí y **la primera vez que un
+  almacén se usa lanza la descarga de su catálogo**.
+- Errores 400: `Postal code must have 5 digits`, `Invalid postal code` (provincia fuera de 01–52),
+  `This store does not deliver to that postal code`. `503` si Mercadona no responde.
+- Devuelve el perfil actualizado (misma forma que `GET`).
+
+### `POST /api/me/device-token` → 204
+```json
+{ "token": "<token FCM del dispositivo>" }
+```
+Máximo 512 caracteres. Solo lo guarda; aún no se envían notificaciones.
+
+## 5. Listas (`/api/lists`)
+
+`ListResponse`:
+```json
+{ "id": 1, "name": "Casa", "defaultStore": "mercadona", "createdBy": 1, "createdAt": "2026-11-29T00:08:43.219Z", "memberCount": 2 }
+```
+
+| Petición | Detalle |
+|---|---|
+| `GET /api/lists` | Lista de `ListResponse` de las listas de las que eres miembro, la más reciente primero |
+| `POST /api/lists` | Cuerpo `{ "name": "Casa", "defaultStore": "mercadona" }`. `name` obligatorio (≤60), `defaultStore` opcional (≤30, por defecto `mercadona`). `201` con `ListResponse`. Quien crea la lista es miembro y creador |
+| `GET /api/lists/{id}` | `200` con `ListResponse`; `404` si no existe o no eres miembro |
+| `PATCH /api/lists/{id}` | Cuerpo con `name` y/o `defaultStore` (opcionales; 1–60 y 1–30; en blanco → `400`). Cualquier miembro puede. Devuelve `ListResponse` |
+| `DELETE /api/lists/{id}` | `204`. Solo el creador; otro miembro recibe `403` `Only the creator can delete the list` |
+
+`defaultStore` es por ahora solo informativo: el catálogo siempre es el de Mercadona.
+
+## 6. Miembros
+
+`MemberResponse`: `{ "userId": 2, "email": "otro@example.com", "displayName": null, "joinedAt": "..." }`.
+Todos los miembros ven el email de los demás. Usa `displayName ?? email` para mostrar el nombre.
+
+| Petición | Detalle |
+|---|---|
+| `GET /api/lists/{id}/members` | Lista de `MemberResponse`, de más antiguo a más nuevo |
+| `DELETE /api/lists/{id}/members/{userId}` | `204`. Solo el creador (`403` `Only the creator can remove members`). `400` `Use leave to abandon the list` si es uno mismo; `404` `Member not found` |
+| `POST /api/lists/{id}/leave` | `204`. Si el creador sale, la lista pasa al miembro más antiguo; si sale el último miembro, la lista se borra |
+
+## 7. Invitaciones
+
+`InvitationResponse`:
+```json
+{ "id": 7, "code": "K4XQ9ZB2MT", "link": "http://localhost:4200/join/K4XQ9ZB2MT", "expiresAt": "...", "revoked": false }
+```
+
+| Petición | Detalle |
+|---|---|
+| `POST /api/lists/{id}/invitations` | Cuerpo opcional `{ "validDays": 7 }` (1–30, por defecto 7). `201` con `InvitationResponse`. Cualquier miembro puede |
+| `GET /api/lists/{id}/invitations` | Invitaciones activas (no revocadas ni caducadas) |
+| `DELETE /api/lists/{id}/invitations/{invitationId}` | `204`. Revoca |
+| `POST /api/invitations/{code}/accept` | `200` con la `ListResponse` de la lista. Si ya eres miembro no cambia nada y también da `200`. `404` si el código no existe; `400` `The invitation has expired or was revoked` |
+
+- El código tiene 10 caracteres en mayúsculas (sin I, O, 0 ni 1); el backend ignora mayúsculas/minúsculas y espacios.
+- Un mismo código sirve para varias personas hasta que caduque o se revoque.
+- El `link` apunta a `FRONTEND_BASE_URL/join/<code>`. **El frontend debe tener la ruta `/join/:code`**: si el usuario no
+  ha iniciado sesión, llévalo al login/registro y, al volver, llama a `POST /api/invitations/{code}/accept`.
+
+## 8. Catálogo (`/api/catalog`)
+
+El catálogo depende del **código postal del usuario** (almacén de Mercadona). Flujo recomendado:
+
+1. Si `GET /api/me` trae `postalCode: null`, pídelo antes de dejar buscar (`PATCH /api/me`).
+2. Busca con `GET /api/catalog/search`.
+3. Si responde `503` con `The catalog for your area is being downloaded...`, es la primera descarga de ese almacén: muestra
+   "Preparando el catálogo de tu zona" y reintenta cada pocos segundos. Puede tardar varios minutos.
+
+`ProductResponse`:
+```json
+{
+  "id": 123, "externalId": "4241", "name": "Aceite de oliva 0,4º Hacendado", "packaging": "Garrafa", "category": "Aceite",
+  "unitPriceCents": 945, "referencePriceCents": 945, "referenceFormat": "L", "imageUrl": "https://..."
+}
+```
+`packaging`, `category`, `referencePriceCents`, `referenceFormat` e `imageUrl` pueden ser `null`.
+El `id` es el identificador propio de MercaCount (el que se usará al añadir artículos); `externalId` es el de Mercadona.
+
+### `GET /api/catalog/search?q=leche&page=0&size=20`
+`q` es opcional (sin él devuelve todo el catálogo ordenado por nombre). La búsqueda ignora mayúsculas y acentos y busca la
+frase completa dentro del nombre: `leche entera` encuentra "Leche entera Hacendado", pero `entera leche` no.
+```json
+{ "items": [ /* ProductResponse */ ], "page": 0, "size": 20, "total": 134 }
+```
+`total` es el número total de resultados (no de páginas). Errores: `400` `Set your postal code first`; `503` mientras se descarga.
+
+### `GET /api/catalog/products/{id}`
+`200` con `ProductResponse`; `404` `Product not found` si no existe o no es del almacén del usuario. ⚠️ Puede devolver un
+producto que Mercadona ya no vende (la API aún no expone ese estado).
+
+> ⚠️ Productos a granel (fruta, carne, pescado): su precio puede no ser el precio por kg. Está sin verificar contra una
+> respuesta real de Mercadona (ver `docs/CATALOGO.md`); no calcules costes con ellos hasta confirmarlo.
+
+## 9. Artículos, pedidos y saldos (`/api/lists/{id}/...`)
+
+Todos estos endpoints exigen ser miembro de la lista (si no, `404`). Los cambios se difunden en tiempo real por
+WebSocket (ver más abajo).
+
+### `GET /api/lists/{id}/items` → 200
+Lista de artículos, primero los más recientes. Los recurrentes programados cuya fecha ya llegó se reactivan al leer.
+
+```json
+[{
+  "id": 1,
+  "product": { /* ProductResponse */ },
+  "quantity": 2,
+  "kind": "once",
+  "recurrence": null,
+  "nextAppearance": null,
+  "state": "active",
+  "addedBy": 3,
+  "participantIds": [3, 4]
+}]
+```
+
+`kind`: `once` o `recurring`. `state`: `active` (en la lista) o `scheduled` (recurrente que reaparecerá).
+`recurrence`: `{ "every": 1, "unit": "day|week|month|year" }` o `null`.
+
+### `POST /api/lists/{id}/items` → 201
+```json
+{ "productId": 1, "quantity": 2, "kind": "once", "recurrence": null, "participantIds": [3] }
+```
+Devuelve el `ItemResponse`. Errores: `400` participante que no es miembro o recurrencia inválida; `404` producto.
+
+### `PATCH /api/lists/{id}/items/{itemId}` → 200
+Mismos campos que el POST, todos opcionales. Al pasar a `once` se limpia la recurrencia.
+
+### `POST /api/lists/{id}/items/{itemId}/activate` → 200
+Pasa un recurrente programado a la lista ahora.
+
+### `DELETE /api/lists/{id}/items/{itemId}` → 204
+
+### `GET /api/lists/{id}/orders` → 200
+```json
+[{
+  "id": 1, "createdAt": "2026-12-05T00:00:00Z", "paidBy": 3,
+  "shippingCents": 250, "totalCents": 3500,
+  "lines": [{ "productId": 1, "name": "Aceite", "quantity": 2, "unitPriceCents": 1625, "participantIds": [3] }]
+}]
+```
+
+### `POST /api/lists/{id}/orders` → 201
+```json
+{ "paidBy": 3, "shippingCents": 250, "lines": [{ "itemId": 1, "quantity": 2 }] }
+```
+El backend recalcula precios. Las líneas puntuales se borran de la lista; las recurrentes se reprograman desde ahora.
+
+### `GET /api/lists/{id}/balances` → 200
+```json
+[{ "userId": 3, "balanceCents": 1250 }, { "userId": 4, "balanceCents": -1250 }]
+```
+Positivo = le deben; negativo = debe. La suma siempre es 0.
+
+### WebSocket en tiempo real
+- Endpoint STOMP sobre WebSocket nativo: `ws://<host>/ws`.
+- Frame `CONNECT` con cabecera `Authorization: Bearer <accessToken>` (obligatoria).
+- Suscríbete a `/topic/lists/{id}`; solo se permite si eres miembro.
+- Mensajes: `{"type":"items"}` o `{"type":"orders"}`. Al recibirlos, recarga por HTTP el recurso correspondiente.
+
+## 10. Tipos TypeScript
+
+```ts
+export interface AuthResponse {
+  token: string; refreshToken: string; tokenType: 'Bearer';
+  expiresInMs: number; refreshExpiresInMs: number; email: string;
+}
+export interface Me { id: number; email: string; displayName: string | null; postalCode: string | null; emailVerified: boolean; }
+export interface ShoppingList { id: number; name: string; defaultStore: string; createdBy: number; createdAt: string; memberCount: number; }
+export interface Member { userId: number; email: string; displayName: string | null; joinedAt: string; }
+export interface Invitation { id: number; code: string; link: string; expiresAt: string; revoked: boolean; }
+export interface Product {
+  id: number; externalId: string; name: string; packaging: string | null; category: string | null;
+  unitPriceCents: number; referencePriceCents: number | null; referenceFormat: string | null; imageUrl: string | null;
+}
+export interface ProductPage { items: Product[]; page: number; size: number; total: number; }
+export interface Recurrence { every: number; unit: 'day' | 'week' | 'month' | 'year'; }
+export interface ListItem {
+  id: number; product: Product; quantity: number;
+  kind: 'once' | 'recurring'; recurrence: Recurrence | null;
+  nextAppearance: string | null; state: 'scheduled' | 'active';
+  addedBy: number; participantIds: number[];
+}
+export interface OrderLine { productId: number; name: string; quantity: number; unitPriceCents: number; participantIds: number[]; }
+export interface Order { id: number; createdAt: string; paidBy: number; shippingCents: number; totalCents: number; lines: OrderLine[]; }
+export interface Balance { userId: number; balanceCents: number; }
+```
+
+## 11. Peculiaridades conocidas del backend ⚠️
+
+Son defectos o rarezas que el frontend debe tener en cuenta hasta que se corrijan (se pueden arreglar en el backend):
+
+- Iniciar sesión sin email verificado da `500` (texto con `User is disabled`) en vez de un 403 claro.
+- Un JSON mal formado, un parámetro obligatorio que falta o un método HTTP incorrecto dan `500` en vez de `400`/`405`.
+- Un token de acceso caducado da `403` con cuerpo vacío, no `401`.
+- Los errores son texto plano, no JSON con código de error: para distinguir casos hay que leer el mensaje.
+- Faltan pruebas con una base de datos real: los nombres exactos de los mensajes pueden variar ligeramente.

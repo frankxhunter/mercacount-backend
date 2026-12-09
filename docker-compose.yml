@@ -1,0 +1,58 @@
+services:
+  database:
+    image: postgres:15
+    container_name: mercacount-db
+    environment:
+      POSTGRES_USER: ${MY_USER}
+      POSTGRES_PASSWORD: ${MY_PASSWORD}
+      POSTGRES_DB: ${MY_DATABASE}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${MY_USER} -d ${MY_DATABASE}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - mercacount-network
+
+  backend:
+    image: ${BACKEND_IMAGE:-mercacount-backend:local}
+    pull_policy: ${BACKEND_PULL_POLICY:-build}
+    build:
+      context: .
+      dockerfile: dockerfile
+    container_name: mercacount-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://database:5432/${MY_DATABASE}
+      SPRING_DATASOURCE_USERNAME: ${MY_USER}
+      SPRING_DATASOURCE_PASSWORD: ${MY_PASSWORD}
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - mercacount-network
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: mercacount-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - backend
+    networks:
+      - mercacount-network
+
+volumes:
+  postgres_data:
+
+networks:
+  mercacount-network:
+    driver: bridge

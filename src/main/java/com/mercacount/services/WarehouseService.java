@@ -1,0 +1,92 @@
+package com.mercacount.services;
+
+import com.mercacount.catalog.CatalogProvider;
+import com.mercacount.exceptions.BadRequestException;
+import com.mercacount.models.PostalCodeWarehouse;
+import com.mercacount.models.Warehouse;
+import com.mercacount.repositories.PostalCodeWarehouseRepository;
+import com.mercacount.repositories.WarehouseRepository;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Traduce código postal -> almacén (resolviéndolo una sola vez contra la tienda) y lanza de forma perezosa
+ * la primera descarga del catálogo del almacén. A propósito NO es @Transactional: cada escritura se confirma
+ * antes de encolar la sincronización, para que el hilo de fondo ya vea el almacén.
+ */
+@Service
+public class WarehouseService {
+
+    private final Map<String, CatalogProvider> providers;
+    private final WarehouseRepository warehouses;
+    private final PostalCodeWarehouseRepository postalCodes;
+    private final CatalogSyncService sync;
+
+    public WarehouseService(List<CatalogProvider> providers, WarehouseRepository warehouses,
+                            PostalCodeWarehouseRepository postalCodes, CatalogSyncService sync) {
+        this.providers = providers.stream().collect(Collectors.toMap(CatalogProvider::storeId, Function.identity()));
+        this.warehouses = warehouses;
+        this.postalCodes = postalCodes;
+        this.sync = sync;
+    }
+
+    public Warehouse forPostalCode(String store, String postalCode) {
+        validate(postalCode);
+        CatalogProvider provider = providers.get(store);
+        if (provider == null) {
+            throw new BadRequestException("Unknown store: " + store);
+        }
+        Warehouse warehouse = postalCodes.findByStoreAndPostalCode(store, postalCode)
+                .map(PostalCodeWarehouse::getWarehouse)
+                .orElseGet(() -> resolveAndStore(provider, store, postalCode));
+
+        // Primera vez que alguien usa este almacén: descarga perezosa del catálogo
+        if (warehouse.getLastSyncStatus() == null) {
+            sync.requestSync(warehouse.getId());
+        }
+        return warehouse;
+    }
+
+    private Warehouse resolveAndStore(CatalogProvider provider, String store, String postalCode) {
+        String code = provider.resolveWarehouse(postalCode)
+                .orElseThrow(() -> new BadRequestException("This store does not deliver to that postal code"));
+        Warehouse warehouse = findOrCreate(store, code);
+        PostalCodeWarehouse mapping = new PostalCodeWarehouse();
+        mapping.setStore(store);
+        mapping.setPostalCode(postalCode);
+        mapping.setWarehouse(warehouse);
+        mapping.setResolvedAt(Instant.now());
+        try {
+            postalCodes.save(mapping);
+        } catch (DataIntegrityViolationException e) {
+            // otro usuario resolvió el mismo código postal a la vez: ya está guardado
+        }
+        return warehouse;
+    }
+
+    private Warehouse findOrCreate(String store, String code) {
+        return warehouses.findByStoreAndCode(store, code).orElseGet(() -> {
+            try {
+                return warehouses.save(new Warehouse(store, code));
+            } catch (DataIntegrityViolationException e) {
+                return warehouses.findByStoreAndCode(store, code).orElseThrow(() -> e);
+            }
+        });
+    }
+
+    private void validate(String postalCode) {
+        if (postalCode == null || !postalCode.matches("\\d{5}")) {
+            throw new BadRequestException("Postal code must have 5 digits");
+        }
+        int province = Integer.parseInt(postalCode.substring(0, 2));
+        if (province < 1 || province > 52) {
+            throw new BadRequestException("Invalid postal code");
+        }
+    }
+}

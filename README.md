@@ -1,0 +1,271 @@
+# MercaCount (backend)
+
+Backend de **MercaCount**, una app para gestionar la compra del hogar entre varias personas: lista compartida con artículos del catálogo de Mercadona, artículos recurrentes y cálculo de cuánto paga cada uno.
+
+## Stack
+
+- Java 21
+- Spring Boot
+- PostgreSQL 15
+- Docker y Docker Compose
+- Nginx (solo en producción, como proxy inverso con HTTPS)
+
+## Requisitos
+
+- [Java 21](https://adoptium.net/) (JDK)
+- [Docker](https://docs.docker.com/get-docker/) y Docker Compose
+- Maven (o el wrapper `./mvnw` incluido en el proyecto)
+
+## Variables de entorno
+
+Crea un archivo `.env` en la raíz del proyecto (no lo subas al repositorio). Como mínimo:
+
+```env
+MY_USER=tu_usuario
+MY_PASSWORD=tu_password
+MY_DATABASE=mercacount
+```
+
+Estas variables las usa `docker-compose.yml` para crear la base de datos y la aplicación para conectarse a ella. Añade aquí también cualquier otra variable que necesite tu aplicación (claves, secretos, etc.).
+
+## Formas de arrancar el proyecto
+
+| Modo | Base de datos | Backend | Cuándo usarlo |
+|------|---------------|---------|---------------|
+| A. Consola | Docker | Local (Maven / jar) | Desarrollo desde terminal |
+| B. IntelliJ IDEA | Docker | Local (IntelliJ) | Desarrollo con depuración |
+| C. Todo en Docker | Docker | Docker | Probar el entorno completo |
+| D. Producción | Docker | Docker + Nginx | Despliegue en servidor |
+
+### A. Base de datos en Docker y backend por consola
+
+1. **Levanta solo la base de datos:**
+
+   ```bash
+   docker compose up -d database
+   ```
+
+   Comprueba que el contenedor está en estado `healthy`:
+
+   ```bash
+   docker compose ps
+   ```
+
+2. **Carga las variables de entorno y arranca el backend** con el perfil `dev`.
+
+   **Linux / macOS (bash/zsh):**
+
+   ```bash
+   set -a && source .env && set +a
+   ./mvnw spring-boot:run -Dspring-boot.run.arguments="--spring.profiles.active=dev --application.test-mode=true --server.address=0.0.0.0"
+   ```
+
+   > Solo para local/test: `--server.address=0.0.0.0` expone el backend en la red local (necesario para probar desde el móvil). No usar en producción. Si solo usas el navegador del propio PC, puedes omitirlo.
+
+   **Windows (PowerShell):**
+
+   ```powershell
+   Get-Content .env | ForEach-Object {
+     if ($_ -match '^\s*([^#][^=]*)=(.*)$') {
+       [Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim())
+     }
+   }
+   .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--spring.profiles.active=dev --application.test-mode=true --server.address=0.0.0.0"
+   ```
+
+   **Alternativa: generar el jar y ejecutarlo** (con las variables ya cargadas como arriba):
+
+   ```bash
+   ./mvnw clean package -DskipTests
+   java -jar target/*.jar --spring.profiles.active=dev --application.test-mode=true --server.address=0.0.0.0
+   ```
+
+3. La API queda disponible en `http://localhost:8080` (o en `http://<IP-DE-TU-PC>:8080` desde otro dispositivo de la red).
+
+> **Conexión a la base de datos:** al ejecutar el backend fuera de Docker, la base de datos se encuentra en `localhost:5432` (puerto publicado por el contenedor). Si tu perfil `dev` no construye la URL a partir de las variables, define además:
+>
+> ```env
+> SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/mercacount
+> SPRING_DATASOURCE_USERNAME=tu_usuario
+> SPRING_DATASOURCE_PASSWORD=tu_password
+> ```
+
+### B. Desde IntelliJ IDEA
+
+1. Levanta la base de datos:
+
+   ```bash
+   docker compose up -d database
+   ```
+
+2. Ejecuta la configuración de ejecución **`mercacount`**, que ya incluye:
+   - Clase principal: `com.mercacount.Application`
+   - JDK 21
+   - Variables de entorno desde `$PROJECT_DIR$/.env`
+   - Parámetros: `--spring.profiles.active=dev --application.test-mode=true`
+
+### C. Todo en Docker (build local)
+
+Construye y levanta la base de datos y el backend desde el código fuente (comportamiento por defecto):
+
+```bash
+docker compose up -d --build
+```
+
+- API: `http://localhost:8080`
+- Base de datos: `localhost:5432`
+
+En este modo el backend se conecta a la base de datos mediante el host interno `database` (ya configurado en `docker-compose.yml`).
+
+### D. Todo en Docker (imagen de Docker Hub)
+
+El mismo `docker-compose.yml` puede descargar la imagen publicada en lugar de compilarla. Define en `.env`:
+
+```env
+BACKEND_IMAGE=TU_USUARIO/mercacount-backend:latest
+BACKEND_PULL_POLICY=always
+```
+
+Y arranca:
+
+```bash
+docker compose pull backend
+docker compose up -d --no-build
+```
+
+Para volver al modo local, elimina (o comenta) esas dos variables y usa `docker compose up -d --build`.
+
+### E. Producción (con Nginx y HTTPS)
+
+El servicio `nginx` solo se levanta con el perfil `prod`. Requiere:
+
+- Configuración de Nginx en `./nginx/default.conf`
+- Certificados de Let's Encrypt en `/etc/letsencrypt` del servidor
+
+```bash
+docker compose --profile prod up -d --build
+```
+
+Para producción usando la imagen de Docker Hub (sin compilar en el servidor), combina el perfil con la configuración del apartado D:
+
+```bash
+docker compose --profile prod pull
+docker compose --profile prod up -d --no-build
+```
+
+Puertos expuestos: `80` (HTTP) y `443` (HTTPS).
+
+## Publicar en Docker Hub y desplegar en otro servidor
+
+En vez de construir la imagen en cada servidor, puedes compilarla una vez, subirla a Docker Hub y descargarla ya hecha donde la necesites. El `docker-compose.yml` del repositorio ya soporta ambos modos mediante variables.
+
+### 1. Construir y etiquetar la imagen
+
+El `dockerfile` del proyecto compila el backend y genera la imagen final. Etiquétala con tu usuario de Docker Hub y una versión:
+
+```bash
+docker build -f dockerfile -t TU_USUARIO/mercacount-backend:1.0 .
+```
+
+> Usa siempre una etiqueta de versión (`1.0`, `2026-06`, etc.). Evita depender solo de `latest`: con una versión concreta sabes qué hay desplegado y puedes volver atrás.
+
+### 2. Iniciar sesión y subir la imagen
+
+```bash
+docker login
+docker push TU_USUARIO/mercacount-backend:1.0
+```
+
+Opcionalmente publica también `latest`:
+
+```bash
+docker tag TU_USUARIO/mercacount-backend:1.0 TU_USUARIO/mercacount-backend:latest
+docker push TU_USUARIO/mercacount-backend:latest
+```
+
+La imagen queda disponible en `https://hub.docker.com/r/TU_USUARIO/mercacount-backend`.
+
+### 3. Preparar el otro servidor
+
+El servidor solo necesita Docker y Docker Compose instalados. Crea una carpeta para el despliegue:
+
+```bash
+mkdir -p ~/mercacount && cd ~/mercacount
+```
+
+Copia estos archivos desde el repositorio (o clónalo): `docker-compose.yml`, `.env.example` y, si usarás HTTPS, la carpeta `nginx/`.
+
+Copia `.env.example` como `.env` y rellena los valores de ese entorno. Como mínimo:
+
+```env
+MY_USER=mercacount
+MY_PASSWORD=una_password_segura
+MY_DATABASE=mercacount
+JWT_SECRET=un_secreto_largo_y_aleatorio_de_32_o_mas_caracteres
+
+# Usar la imagen publicada en Docker Hub (en vez de build local)
+BACKEND_IMAGE=TU_USUARIO/mercacount-backend:1.0
+BACKEND_PULL_POLICY=always
+```
+
+> En un servidor público, quita el bloque `ports` del servicio `database` en `docker-compose.yml` para no exponer PostgreSQL a internet: el backend ya lo alcanza por la red interna `mercacount-network`.
+
+### 4. Descargar la imagen y arrancar
+
+```bash
+docker compose pull backend
+docker compose up -d --no-build
+docker compose ps
+```
+
+La API quedará en `http://<IP-DEL-SERVIDOR>:8080`. Para producción con Nginx y HTTPS, añade la carpeta `./nginx` y los certificados (ver apartado E) y arranca con `docker compose --profile prod pull && docker compose --profile prod up -d --no-build`.
+
+### 5. Actualizar a una versión nueva
+
+En tu máquina sube una etiqueta nueva:
+
+```bash
+docker build -f dockerfile -t TU_USUARIO/mercacount-backend:1.1 .
+docker push TU_USUARIO/mercacount-backend:1.1
+```
+
+En el servidor, actualiza `BACKEND_IMAGE` en `.env` a la nueva etiqueta y recarga:
+
+```bash
+docker compose pull backend
+docker compose up -d --no-build
+```
+
+> El volumen `postgres_data` conserva los datos entre despliegues. Si usas un repositorio privado de Docker Hub, ejecuta también `docker login` en el servidor antes de `docker compose pull`.
+
+## Comandos útiles
+
+```bash
+# Ver logs
+docker compose logs -f database
+docker compose logs -f backend
+
+# Parar los contenedores (conserva los datos)
+docker compose down
+
+# Parar y borrar también el volumen de la base de datos (¡borra los datos!)
+docker compose down -v
+
+# Entrar a la base de datos con psql
+docker exec -it mercacount-db psql -U $MY_USER -d $MY_DATABASE
+```
+
+## Estructura de servicios (Docker Compose)
+
+| Servicio | Contenedor | Puerto | Descripción |
+|----------|------------|--------|-------------|
+| `database` | `mercacount-db` | 5432 | PostgreSQL 15 con volumen persistente `postgres_data` |
+| `backend` | `mercacount-backend` | 8080 | API Spring Boot (build local por defecto; imagen Docker Hub si defines `BACKEND_IMAGE`) |
+| `nginx` | `mercacount-nginx` | 80, 443 | Proxy inverso con HTTPS (solo perfil `prod`) |
+
+## Solución de problemas
+
+- **`Connection refused` a la base de datos al arrancar por consola:** comprueba que el contenedor `mercacount-db` está `healthy` y que la URL apunta a `localhost`, no a `database`.
+- **El puerto 5432 ya está en uso:** tienes otro PostgreSQL local corriendo. Páralo o cambia el puerto publicado en `docker-compose.yml` (por ejemplo `"5433:5432"`) y ajusta la URL JDBC.
+- **Las variables de entorno no se leen en consola:** Spring Boot no carga `.env` por sí solo; expórtalas antes de arrancar (ver modo A).
+- **Cambié las credenciales de la base de datos y no funcionan:** PostgreSQL solo aplica `POSTGRES_USER`/`POSTGRES_PASSWORD` al crear el volumen. Ejecuta `docker compose down -v` para recrearlo.

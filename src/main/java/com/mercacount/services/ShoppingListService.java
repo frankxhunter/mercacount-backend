@@ -1,0 +1,137 @@
+package com.mercacount.services;
+
+import com.mercacount.exceptions.BadRequestException;
+import com.mercacount.exceptions.ForbiddenException;
+import com.mercacount.exceptions.ResourceNotFoundException;
+import com.mercacount.models.ListMember;
+import com.mercacount.models.ShoppingList;
+import com.mercacount.models.User;
+import com.mercacount.repositories.ListMemberRepository;
+import com.mercacount.repositories.ShoppingListRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+public class ShoppingListService {
+
+    private static final String NOT_FOUND = "List not found";
+
+    private final ShoppingListRepository lists;
+    private final ListMemberRepository members;
+
+    @Transactional
+    public ShoppingList create(User user, String name, String defaultStore) {
+        ShoppingList list = new ShoppingList();
+        list.setName(name.trim());
+        if (defaultStore != null && !defaultStore.isBlank()) {
+            list.setDefaultStore(defaultStore.trim().toLowerCase());
+        }
+        list.setCreatedBy(user);
+        list.setCreatedAt(Instant.now());
+        list = lists.save(list);
+        addMember(list, user);
+        return list;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ShoppingList> listsOf(User user) {
+        return lists.findAllByMember(user.getId());
+    }
+
+    public long memberCount(Long listId) {
+        return members.countByListId(listId);
+    }
+
+    /** Devuelve la lista solo si el usuario es miembro; si no, 404 para no revelar que existe. */
+    @Transactional(readOnly = true)
+    public ShoppingList requireMembership(Long listId, User user) {
+        ShoppingList list = lists.findById(listId).orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND));
+        if (!members.existsByListIdAndUserId(listId, user.getId())) {
+            throw new ResourceNotFoundException(NOT_FOUND);
+        }
+        return list;
+    }
+
+    @Transactional
+    public ShoppingList update(Long listId, User user, String name, String defaultStore) {
+        ShoppingList list = requireMembership(listId, user);
+        if (name != null) {
+            if (name.isBlank()) {
+                throw new BadRequestException("Name cannot be blank");
+            }
+            list.setName(name.trim());
+        }
+        if (defaultStore != null) {
+            if (defaultStore.isBlank()) {
+                throw new BadRequestException("Store cannot be blank");
+            }
+            list.setDefaultStore(defaultStore.trim().toLowerCase());
+        }
+        return lists.save(list);
+    }
+
+    @Transactional
+    public void delete(Long listId, User user) {
+        ShoppingList list = requireMembership(listId, user);
+        requireCreator(list, user, "Only the creator can delete the list");
+        lists.delete(list); // miembros e invitaciones se borran en cascada (BD)
+    }
+
+    @Transactional(readOnly = true)
+    public List<ListMember> members(Long listId, User user) {
+        requireMembership(listId, user);
+        return members.findAllByList(listId);
+    }
+
+    /** Añade un miembro; si ya lo era no hace nada. */
+    @Transactional
+    public ListMember addMember(ShoppingList list, User user) {
+        return members.findByListIdAndUserId(list.getId(), user.getId()).orElseGet(() -> {
+            ListMember m = new ListMember();
+            m.setList(list);
+            m.setUser(user);
+            m.setJoinedAt(Instant.now());
+            return members.save(m);
+        });
+    }
+
+    @Transactional
+    public void removeMember(Long listId, User requester, Long targetUserId) {
+        ShoppingList list = requireMembership(listId, requester);
+        requireCreator(list, requester, "Only the creator can remove members");
+        if (targetUserId.equals(requester.getId())) {
+            throw new BadRequestException("Use leave to abandon the list");
+        }
+        ListMember target = members.findByListIdAndUserId(listId, targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Member not found"));
+        members.delete(target);
+    }
+
+    /** Salir de la lista. Si era el último miembro se borra la lista; si era el creador, pasa al miembro más antiguo. */
+    @Transactional
+    public void leave(Long listId, User user) {
+        ListMember me = members.findByListIdAndUserId(listId, user.getId())
+                .orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND));
+        ShoppingList list = me.getList();
+        members.delete(me);
+
+        List<ListMember> rest = members.findAllByList(listId);
+        if (rest.isEmpty()) {
+            lists.delete(list);
+        } else if (list.getCreatedBy().getId() == user.getId()) {
+            list.setCreatedBy(rest.get(0).getUser());
+            lists.save(list);
+        }
+    }
+
+    private void requireCreator(ShoppingList list, User user, String message) {
+        if (list.getCreatedBy().getId() != user.getId()) {
+            throw new ForbiddenException(message);
+        }
+    }
+}
