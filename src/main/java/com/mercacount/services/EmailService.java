@@ -24,7 +24,7 @@ public class EmailService {
         if (!fromAddress.isEmpty()) {
             message.setFrom(fromAddress);
         }
-        message.setSubject("Confirma tu correo en Xtemplatex");
+        message.setSubject("Confirma tu correo en MercaCount");
         message.setText("Hola,\n\nPor favor, haz clic en el siguiente enlace para confirmar tu correo:\n"
                 + confirmUrl + "\n\nSi no has solicitado esta cuenta, puedes ignorar este mensaje.");
 
