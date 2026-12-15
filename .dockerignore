@@ -1,0 +1,5 @@
+# La imagen de Spring solo necesita el proyecto Maven.
+**
+!pom.xml
+!src/
+!src/**

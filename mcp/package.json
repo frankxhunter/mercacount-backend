@@ -1,0 +1,28 @@
+{
+  "name": "mercacount-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test --experimental-test-isolation=none",
+    "exportar": "node export.mjs",
+    "check": "node check.mjs",
+    "worker:dev": "cd worker && wrangler dev --local",
+    "worker:build": "cd worker && wrangler deploy --dry-run",
+    "worker:deploy": "cd worker && wrangler deploy",
+    "cuenta": "node worker/manage.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261208.1",
+    "wrangler": "4.173.1"
+  }
+}

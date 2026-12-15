@@ -1,0 +1,12 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "mercacount-mcp",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "fetch_redirect_error"],
+  "durable_objects": {
+    "bindings": [{ "name": "ACCOUNTS", "class_name": "Account" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Account"] }],
+  "secrets": { "required": ["ADMIN_KEY", "ENCRYPTION_KEY"] }
+}
