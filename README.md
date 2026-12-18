@@ -2,6 +2,8 @@
 
 Backend de **MercaCount**, una app para gestionar la compra del hogar entre varias personas: lista compartida con artículos del catálogo de Mercadona, artículos recurrentes y cálculo de cuánto paga cada uno.
 
+Para conectar Codex desde **Perfil → Integraciones → MCP**, configura el [Worker y el backend](mcp/worker/README.md). También está disponible el [servidor MCP local](mcp/README.md).
+
 ## Stack
 
 - Java 21

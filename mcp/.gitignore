@@ -1,0 +1,6 @@
+node_modules/
+.env*
+!.env.example
+.mercadona.session*
+.dev.vars*
+.wrangler/

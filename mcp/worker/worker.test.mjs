@@ -1,0 +1,249 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { build } from 'esbuild';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { vault } from './vault.mjs';
+
+const admin = 'a'.repeat(64);
+const profile = 'c'.repeat(64);
+const master = 'b'.repeat(64);
+const base = 'https://mcp.example.test';
+
+test('cifrado autenticado por usuario y registro, con IV distinto en cada escritura', async () => {
+  const storage = new Map();
+  storage.put = storage.set;
+  const a = await vault({ id: 'alice', storage }, master);
+  const b = await vault({ id: 'bob', storage }, master);
+  const value = { refreshToken: 'solo-para-alice' };
+  await a.put('mercadona', value);
+  const first = storage.get('mercadona');
+  assert.ok(!Buffer.from(first.data).includes(value.refreshToken));
+  await a.put('mercadona', value);
+  assert.notDeepEqual(storage.get('mercadona').iv, first.iv);
+  assert.deepEqual(await a.get('mercadona'), value);
+  await assert.rejects(b.get('mercadona'));
+  storage.set('mercacount', first);
+  await assert.rejects(a.get('mercacount'));
+});
+
+function providers() {
+  const writes = [], rotations = [], invalid = new Set(), issued = new Map();
+  const product = { id: '23', display_name: 'Arroz', packaging: 'Caja', published: true,
+    price_instructions: { selling_method: 0, unit_selector: true } };
+  async function mock(request) {
+    const { hostname, pathname } = new URL(request.url);
+    const mc = hostname === 'api.mercacount.app';
+    if (!mc && hostname !== 'tienda.mercadona.es') return new Response(null, { status: 404 });
+    if (request.method === 'POST') {
+      const body = await request.json();
+      const refresh = mc ? body.refreshToken : body.refresh_token;
+      const [service, user, n] = refresh.split('-');
+      if (service !== (mc ? 'mc' : 'md') || rotations.includes(refresh)) {
+        return new Response('respuesta privada', { status: 401 });
+      }
+      rotations.push(refresh);
+      const next = service + '-' + user + '-' + (Number(n) + 1);
+      const token = 'access-' + next;
+      issued.set('Bearer ' + token, user);
+      return Response.json(mc ? { token, refreshToken: next } :
+        { access_token: token, refresh_token: next, customer_id: user });
+    }
+    const header = request.headers.get('authorization');
+    const user = issued.get(header);
+    if (!user || invalid.has(header)) return new Response('', { status: 401 });
+    if (mc && pathname === '/api/lists') return Response.json([{ id: 1, name: user }]);
+    if (mc && pathname === '/api/lists/1/items') return Response.json([
+      { id: 1, state: 'active', quantity: 2, product: { externalId: '23', name: 'Arroz', packaging: 'Caja' } },
+    ]);
+    if (!mc && pathname === '/api/products/23/') return Response.json(product);
+    if (!mc && pathname === '/api/customers/' + user + '/cart/') {
+      if (request.method === 'PUT') writes.push({ user, body: await request.json() });
+      const lines = writes.some(w => w.user === user) ? [{ product, quantity: 2, sources: ['+CT'] }] : [];
+      return Response.json({ id: user, lines, version: 1, open_order_id: null });
+    }
+    return new Response(null, { status: 404 });
+  }
+  return { mock, writes, rotations, invalid };
+}
+
+async function fixture(t) {
+  const api = providers();
+  const config = JSON.parse(readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8'));
+  const dir = mkdtempSync(join(tmpdir(), 'mc-worker-'));
+  const bundle = await build({ entryPoints: ['worker/index.mjs'], bundle: true, format: 'esm',
+    platform: 'browser', external: ['node:*'], write: false });
+  const start = () => new Miniflare(convertV4MiniflareOptions({
+    modules: true, script: bundle.outputFiles[0].text, cf: false,
+    compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
+    bindings: { ADMIN_KEY: admin, ENCRYPTION_KEY: master, PROFILE_KEY: profile },
+    durableObjects: { ACCOUNTS: { className: 'Account', useSQLite: true } },
+    resourcePersistencePath: dir, isolatedResourcePersistencePath: dir, outboundService: api.mock,
+  }));
+  let mf = start();
+  t.after(async () => { await mf.dispose(); rmSync(dir, { recursive: true, force: true }); });
+  const call = (path, key, method = 'GET', body, headers = {}) => mf.dispatchFetch(base + path, {
+    method, headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', ...headers },
+    body: body && JSON.stringify(body),
+  });
+  async function newUser() {
+    const result = await call('/admin/users', admin, 'POST');
+    assert.equal(result.status, 201);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    return result.json();
+  }
+  async function link(key, user) {
+    for (const [provider, prefix] of [['mercacount', 'mc'], ['mercadona', 'md']]) {
+      const r = await call('/account/' + provider, key, 'PUT', { refreshToken: prefix + '-' + user + '-0' });
+      assert.deepEqual(await r.json(), { linked: true });
+    }
+  }
+  async function client(key) {
+    const c = new Client({ name: 'codex-test', version: '1' });
+    await c.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), {
+      requestInit: { headers: { Authorization: 'Bearer ' + key } },
+      fetch: async (url, init) => mf.dispatchFetch(String(url), { ...init, headers: Object.fromEntries(init.headers) }),
+    }));
+    return (name, args = {}) => c.callTool({ name, arguments: args });
+  }
+  return { ...api, call, newUser, link, client, url: () => mf.ready, async restart() { await mf.dispose(); mf = start(); } };
+}
+
+test('Worker rechaza claves desconocidas, origen web, administración ajena y claves revocadas', async t => {
+  const { call, newUser, link } = await fixture(t);
+  const { id, apiKey } = await newUser();
+  assert.equal((await call('/mcp', 'mc_' + '0'.repeat(64), 'POST')).status, 401);
+  assert.equal((await call('/account', admin)).status, 401);
+  assert.equal((await call('/admin/users', apiKey, 'POST')).status, 401);
+  assert.equal((await call('/admin/users/' + id, apiKey, 'DELETE')).status, 401);
+  assert.equal((await call('/account', apiKey, 'GET', null, { Origin: 'https://example.test' })).status, 403);
+  assert.equal((await call('/create', apiKey, 'POST')).status, 404);
+  assert.equal((await call('/account/mercadona', apiKey, 'PUT', {
+    refreshToken: 'example', customerId: 'otro-usuario',
+  })).status, 400);
+  await link(apiKey, 'alice');
+  const error = await call('/account/mercadona', apiKey, 'PUT', { refreshToken: 'incorrecto' });
+  assert.equal(error.status, 400);
+  assert.doesNotMatch(await error.text(), /privada|incorrecto/);
+  assert.deepEqual(await (await call('/account', apiKey)).json(), { mercacount: true, mercadona: true });
+  assert.equal((await call('/admin/users/' + id, admin, 'DELETE')).status, 200);
+  assert.equal((await call('/account', apiKey)).status, 401);
+});
+
+test('dos clientes HTTP aíslan sesiones, renuevan en paralelo y conservan la rotación tras reiniciar', async t => {
+  const f = await fixture(t);
+  const { apiKey: a } = await f.newUser(), { apiKey: b } = await f.newUser();
+  await Promise.all([f.link(a, 'alice'), f.link(b, 'bob')]);
+  const alice = await f.client(a), bob = await f.client(b);
+  f.invalid.add('Bearer access-mc-alice-1');
+  f.invalid.add('Bearer access-md-alice-1');
+  const results = await Promise.all([alice('mercacount_listas'), bob('mercacount_listas'), alice('mercacount_listas')]);
+  assert.deepEqual(results.map(r => r.structuredContent.lists[0].name), ['alice', 'bob', 'alice']);
+  assert.equal((await alice('mercadona_carrito')).structuredContent.lines.length, 0);
+  assert.equal(f.rotations.length, 6);
+  await f.restart();
+  const next = await f.client(a);
+  assert.equal((await next('mercacount_listas')).structuredContent.lists[0].name, 'alice');
+  assert.equal((await next('mercadona_carrito')).structuredContent.lines.length, 0);
+  assert.equal(f.rotations.length, 6);
+  f.invalid.add('Bearer access-md-alice-2');
+  await next('mercadona_carrito');
+  assert.equal(f.rotations.at(-1), 'md-alice-2');
+});
+
+test('vista previa privada y persistente, confirmación explícita de un solo uso y desvinculación', async t => {
+  const f = await fixture(t);
+  const { apiKey: a } = await f.newUser(), { apiKey: b } = await f.newUser();
+  await f.link(a, 'alice');
+  await f.link(b, 'bob');
+  const alice = await f.client(a), bob = await f.client(b);
+  const prepare = 'mercadona_preparar_exportacion', confirm = 'mercadona_confirmar_exportacion';
+  const { previewId } = (await alice(prepare, { listId: 1 })).structuredContent;
+  const args = { previewId, confirmar: true };
+  assert.ok((await bob(confirm, args)).isError);
+  assert.ok((await alice(confirm, { previewId, confirmar: false })).isError);
+  assert.deepEqual(f.writes, []);
+  await f.restart();
+  const resumed = await f.client(a);
+  const results = await Promise.all([resumed(confirm, args), resumed(confirm, args)]);
+  assert.equal(results.filter(r => !r.isError).length, 1);
+  assert.deepEqual(f.writes.map(w => w.user), ['alice']);
+  const other = await f.client(b);
+  const pending = (await other(prepare, { listId: 1 })).structuredContent;
+  for (const provider of ['mercadona', 'mercacount']) {
+    assert.equal((await f.call('/account/' + provider, b, 'DELETE')).status, 200);
+  }
+  assert.ok((await other('mercacount_listas')).isError);
+  assert.ok((await other('mercadona_carrito')).isError);
+  await f.link(b, 'carol');
+  assert.ok((await other(confirm, { previewId: pending.previewId, confirmar: true })).isError);
+  assert.equal(f.writes.length, 1);
+});
+
+test('la utilidad de terminal permite configurar y retirar sesiones sin mostrar los tokens', async t => {
+  const f = await fixture(t);
+  const { apiKey } = await f.newUser();
+  const env = {
+    MCP_URL: (await f.url()).origin, MERCACOUNT_MCP_TOKEN: apiKey, MERCACOUNT_REFRESH_TOKEN: 'mc-alice-0',
+  };
+  const run = async (...args) => {
+    const { stdout } = await promisify(execFile)(process.execPath, ['worker/manage.mjs', ...args], { env });
+    assert.ok(!stdout.includes(apiKey) && !stdout.includes(env.MERCACOUNT_REFRESH_TOKEN));
+    return stdout;
+  };
+  await run('vincular', 'mercacount');
+  assert.match(await run('estado'), /mercacount: true/);
+  await run('desvincular', 'mercacount');
+  assert.match(await run('estado'), /mercacount: false/);
+});
+
+test('Perfil gestiona una clave por usuario, sin dar permisos de gestión al cliente MCP', async t => {
+  const f = await fixture(t);
+  const a = '/profiles/12', b = '/profiles/34';
+  const empty = { active: false, mercacount: false, mercadona: false };
+  const state = async path => (await f.call(path, profile)).json();
+  assert.deepEqual(await state(a), empty);
+  assert.equal((await f.call(a, admin)).status, 401);
+  assert.equal((await f.call(a, profile, 'GET', null, { Origin: 'https://www.mercacount.app' })).status, 403);
+  const create = (user, token) => f.call(user + '/key', profile, 'POST', { refreshToken: token });
+  assert.equal((await create(a, 'bad')).status, 400);
+  assert.deepEqual(await state(a), empty);
+  const results = await Promise.all([create(a, 'mc-alice-0'), create(a, 'mc-alice-10')]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+  const { apiKey } = await results.find(r => r.ok).json();
+  const linked = { active: true, suffix: apiKey.slice(-6), mercacount: true, mercadona: false };
+  assert.deepEqual(await state(a), linked);
+  assert.deepEqual(await state(b), empty);
+  assert.equal((await f.call(a, apiKey)).status, 401);
+  assert.equal((await f.call('/account', apiKey)).status, 401);
+  assert.equal((await f.call('/mcp', apiKey.slice(0, -64) + '0'.repeat(64), 'POST', {}, {
+    'X-Key-Hash': 'x', 'X-Owner': 'y',
+  })).status, 401);
+  assert.equal((await f.call(a + '/mercadona', profile, 'PUT', { refreshToken: 'md-alice-0' })).status, 200);
+  assert.equal((await f.call(a + '/mercadona', profile, 'PUT', { refreshToken: 'bad' })).status, 400);
+  await f.restart();
+  assert.deepEqual(await state(a), { ...linked, mercadona: true });
+  const call = await f.client(apiKey);
+  assert.equal((await call('mercacount_listas')).structuredContent.lists[0].name, 'alice');
+  const preview = (await call('mercadona_preparar_exportacion', { listId: 1 })).structuredContent;
+  await f.call(a + '/mercacount', profile, 'DELETE');
+  assert.deepEqual(await state(a), { ...linked, mercacount: false, mercadona: true });
+  assert.ok((await call('mercacount_listas')).isError);
+  await f.call(a + '/mercacount', profile, 'PUT', { refreshToken: 'mc-alice-20' });
+  assert.ok((await call('mercadona_confirmar_exportacion', { previewId: preview.previewId, confirmar: true })).isError);
+  await f.call(a + '/mercadona', profile, 'DELETE');
+  assert.deepEqual(await state(a), linked);
+  await f.call(a + '/key', profile, 'DELETE');
+  assert.deepEqual(await state(a), empty);
+  assert.equal((await f.call('/mcp', apiKey, 'POST')).status, 401);
+  const next = await (await create(a, 'mc-alice-30')).json();
+  assert.notEqual(next.apiKey, apiKey);
+  assert.equal((await f.call('/mcp', apiKey, 'POST')).status, 401);
+  assert.deepEqual(f.writes, []);
+});
