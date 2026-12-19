@@ -213,6 +213,10 @@ test('Perfil gestiona una clave por usuario, sin dar permisos de gestión al cli
   assert.equal((await f.call(a, admin)).status, 401);
   assert.equal((await f.call(a, profile, 'GET', null, { Origin: 'https://www.mercacount.app' })).status, 403);
   const create = (user, token) => f.call(user + '/key', profile, 'POST', { refreshToken: token });
+  await profileReply(await f.call(`${a}/key`, profile, 'POST'), { error: 'Se requiere un objeto JSON.' }, 400);
+  await profileReply(await create(a, ''), { error: 'Comprueba los datos de vinculación.' }, 400);
+  assert.deepEqual(await state(a), empty);
+  assert.deepEqual(f.requests, []);
   assert.equal((await create(a, 'bad')).status, 400);
   assert.deepEqual(await state(a), empty);
   const results = await Promise.all([create(a, 'mc-alice-0'), create(a, 'mc-alice-10')]);
@@ -243,8 +247,8 @@ test('Perfil gestiona una clave por usuario, sin dar permisos de gestión al cli
   await f.call(a + '/key', profile, 'DELETE');
   assert.deepEqual(await state(a), { ...empty, mercacount: true });
   assert.equal((await f.call('/mcp', apiKey, 'POST')).status, 401);
-  const next = await (await create(a, 'mc-alice-30')).json();
-  assert.notEqual(next.apiKey, apiKey);
+  const next = await profileKeyReply(await f.call(`${a}/key`, profile, 'POST'), { ...empty, mercacount: true });
+  assert.notEqual(next, apiKey);
   assert.equal((await f.call('/mcp', apiKey, 'POST')).status, 401);
   assert.deepEqual(f.writes, []);
 });
@@ -336,8 +340,19 @@ test('Perfil emite una clave sin relink y conserva sesiones al revocarla', async
   await assertUnauthorized(await f.call('/mcp', key, 'POST'));
   await f.restart();
   await profileReply(await f.call(root, profile), bothSessions);
-  const next = await profileKeyReply(await f.call(`${root}/key`, profile, 'POST', {
-    refreshToken: 'mc-other-0',
+  const keyPath = `${root}/key`;
+  const conflict = { error: 'Ya hay una sesión de MercaCount vinculada. Envía la solicitud sin cuerpo.' };
+  const rejected = async (body, status, expected, headers) => {
+    await profileReply(await f.call(keyPath, profile, 'POST', body, headers), expected, status);
+    await profileReply(await f.call(root, profile), bothSessions);
+    assert.deepEqual(f.requests, before);
+  };
+  await rejected({ refreshToken: 'mc-other-0' }, 409, conflict);
+  await rejected({}, 409, conflict);
+  await rejected(['mc-other-0'], 400, { error: 'Se requiere un objeto JSON.' });
+  await rejected({ refreshToken: 'mc-other-0' }, 400, { error: 'Se requiere JSON.' }, { 'Content-Type': 'text/plain' });
+  const next = await profileKeyReply(await f.call(keyPath, profile, 'POST', undefined, {
+    'Content-Type': '',
   }), bothSessions);
   assert.notEqual(next, key);
   assert.equal(next.split('_')[1], key.split('_')[1]);

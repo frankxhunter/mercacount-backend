@@ -81,17 +81,18 @@ export default {
   },
 };
 
-async function bodyOf(request) {
-  if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') {
-    throw new UserError('Se requiere JSON.');
-  }
+async function bodyOf(request, { optional = false } = {}) {
+  const isJson = request.headers.get('content-type')?.split(';')[0].trim() === 'application/json';
+  if (!isJson && !optional) throw new UserError('Se requiere JSON.');
   const decoder = new TextDecoder();
   let text = '', size = 0;
   for await (const part of request.body ?? []) {
     size += part.byteLength;
+    if (!isJson && size > 0) throw new UserError('Se requiere JSON.');
     if (size > 65536) throw new UserError('Solicitud demasiado grande.');
     text += decoder.decode(part, { stream: true });
   }
+  if (optional && size === 0) return;
   try {
     const data = JSON.parse(text + decoder.decode());
     if (data && typeof data === 'object' && !Array.isArray(data)) return data;
@@ -136,9 +137,11 @@ export class Account {
     }
     if (path === '/profile/key' && method === 'POST') {
       if (current) return failure(409, 'Ya hay una clave activa.');
-      // Compatibilidad con el alta de Spring: usar su token inicial solo si
-      // falta la sesión. Si falla la vinculación no se emite la clave.
-      if (!await storage.get('mercacount')) {
+      if (await storage.get('mercacount')) {
+        const body = await bodyOf(request, { optional: true });
+        if (body) return failure(409, 'Ya hay una sesión de MercaCount vinculada. Envía la solicitud sin cuerpo.');
+      } else {
+        // Si falla la vinculación inicial no se emite la clave.
         await link('mercacount', await bodyOf(request), store, fetch.bind(globalThis));
       }
       const apiKey = 'mc_' + request.headers.get('X-Owner') + '_' + randomBytes(32).toString('hex');

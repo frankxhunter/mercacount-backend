@@ -130,12 +130,19 @@ El Worker devuelve `active` para la clave y `mercacount` y `mercadona` para las 
 | Método | Ruta del Worker | Efecto |
 | --- | --- | --- |
 | GET | `/profiles/{id}` | Lee el estado de la clave y de cada sesión por separado |
-| POST | `/profiles/{id}/key` | Emite una clave. Si falta la sesión de MercaCount, valida y vincula el `refreshToken` del cuerpo JSON como antes; si ya existe, conserva la sesión sin consumir el token del cuerpo. Devuelve 409 si ya hay clave activa. |
+| POST | `/profiles/{id}/key` | Emite una clave. Si falta la sesión de MercaCount, exige el objeto JSON de alta con `refreshToken` y valida la vinculación. Si ya hay sesión, envía el POST sin cuerpo para conservarla. |
 | DELETE | `/profiles/{id}/key` | Revoca la clave e invalida la propuesta pendiente. Conserva ambas sesiones. |
 | PUT | `/profiles/{id}/mercacount` | Valida y guarda una sesión dedicada con `refreshToken`, sin exigir una clave |
 | PUT | `/profiles/{id}/mercadona` | Valida y guarda una sesión dedicada con `refreshToken` y `deviceId` opcional, sin exigir una clave |
 | DELETE | `/profiles/{id}/mercacount` o `/profiles/{id}/mercadona` | Elimina solo la sesión elegida e invalida la propuesta, sin exigir ni revocar una clave |
 | DELETE | `/profiles/{id}` | Desconecta todo: revoca la clave y elimina ambas sesiones y la propuesta pendiente |
+
+El alta devuelve 409 si ya hay clave activa. Si no hay clave pero sí sesión de MercaCount, cualquier
+objeto JSON (incluso `{}` o un `refreshToken` válido) devuelve 409: el cuerpo no está permitido en ese estado.
+Los cuerpos con tipo distinto de `application/json`, JSON inválido o que no sea un objeto, o de más de 64 KiB,
+devuelven 400. Sin sesión, la ausencia de JSON o un token inicial inválido también devuelve 400.
+Los errores no incluyen el cuerpo ni el token; el rechazo de un cuerpo en un perfil vinculado no modifica
+la sesión ni consulta al proveedor.
 
 Se conservan el identificador de perfil y las sesiones cifradas existentes, sin migración. La clave de Perfil
 solo permite usar `/mcp`; las claves antiguas de la CLI siguen en espacios separados y se revocan por ID.
@@ -145,6 +152,7 @@ Desvincular borra la copia del Worker. El cierre global en cada proveedor se ges
 la nueva acción de desconectar todo en `/api/me/mcp`, ni permite vincular sin clave desde Perfil. No activar
 el nuevo comportamiento en producción mientras la interfaz antigua siga prometiendo que revocar la clave borra
 las sesiones. Coordina la publicación del Worker con los cambios de Spring y de Perfil que distingan revocar,
-desvincular y desconectar todo. El cliente Spring actual puede seguir enviando el JSON de alta; el cliente
-actualizado debe evitar generar un token inicial cuando ya hay una sesión de MercaCount. Las autorizaciones
-OAuth no forman parte de este contrato todavía.
+desvincular y desconectar todo. El cliente Spring actual siempre envía el JSON de alta y recibiría 409 si ya
+hay una sesión de MercaCount. Antes de publicar el Worker, T2 debe adaptar Spring para enviar el POST sin
+cuerpo cuando ya hay sesión y generar y enviar el token inicial solo cuando falte. Las autorizaciones OAuth
+no forman parte de este contrato todavía.
