@@ -34,13 +34,14 @@ test('cifrado autenticado por usuario y registro, con IV distinto en cada escrit
 });
 
 function providers() {
-  const writes = [], rotations = [], invalid = new Set(), issued = new Map();
+  const requests = [], writes = [], rotations = [], invalid = new Set(), issued = new Map();
   const product = { id: '23', display_name: 'Arroz', packaging: 'Caja', published: true,
     price_instructions: { selling_method: 0, unit_selector: true } };
   async function mock(request) {
     const { hostname, pathname } = new URL(request.url);
     const mc = hostname === 'api.mercacount.app';
     if (!mc && hostname !== 'tienda.mercadona.es') return new Response(null, { status: 404 });
+    requests.push(`${request.method} ${hostname}${pathname}`);
     if (request.method === 'POST') {
       const body = await request.json();
       const refresh = mc ? body.refreshToken : body.refresh_token;
@@ -70,7 +71,7 @@ function providers() {
     }
     return new Response(null, { status: 404 });
   }
-  return { mock, writes, rotations, invalid };
+  return { mock, requests, writes, rotations, invalid };
 }
 
 async function fixture(t) {
@@ -240,10 +241,148 @@ test('Perfil gestiona una clave por usuario, sin dar permisos de gestión al cli
   await f.call(a + '/mercadona', profile, 'DELETE');
   assert.deepEqual(await state(a), linked);
   await f.call(a + '/key', profile, 'DELETE');
-  assert.deepEqual(await state(a), empty);
+  assert.deepEqual(await state(a), { ...empty, mercacount: true });
   assert.equal((await f.call('/mcp', apiKey, 'POST')).status, 401);
   const next = await (await create(a, 'mc-alice-30')).json();
   assert.notEqual(next.apiKey, apiKey);
   assert.equal((await f.call('/mcp', apiKey, 'POST')).status, 401);
   assert.deepEqual(f.writes, []);
+});
+
+const emptyProfile = { active: false, mercacount: false, mercadona: false };
+const bothSessions = { ...emptyProfile, mercacount: true, mercadona: true };
+
+async function profileReply(response, expected, status = 200) {
+  assert.equal(response.status, status);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await response.json(), expected);
+}
+
+async function profileKeyReply(response, expected) {
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const { apiKey, ...state } = await response.json();
+  assert.match(apiKey, /^mc_[a-f0-9]{64}_[a-f0-9]{64}$/);
+  assert.deepEqual(state, { ...expected, active: true, suffix: apiKey.slice(-6) });
+  return apiKey;
+}
+
+async function assertUnauthorized(response) {
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.get('www-authenticate'), 'Bearer');
+  assert.equal(await response.text(), '');
+}
+
+async function assertPreviewGone(f, client, previewId) {
+  const before = f.requests.slice();
+  const result = await client('mercadona_confirmar_exportacion', { previewId, confirmar: true });
+  assert.equal(result.isError, true);
+  assert.deepEqual(result.content, [{ type: 'text', text: 'Vista previa caducada, sustituida o ya utilizada. Prepara otra.' }]);
+  assert.deepEqual(f.requests, before);
+  assert.deepEqual(f.writes, []);
+}
+
+const linkSession = (f, root, provider, refreshToken) =>
+  f.call(`${root}/${provider}`, profile, 'PUT', { refreshToken });
+
+async function preparePreview(client) {
+  const result = await client('mercadona_preparar_exportacion', { listId: 1 });
+  assert.ok(result.structuredContent?.previewId);
+  return result.structuredContent.previewId;
+}
+
+async function bootstrapProfile(f, root, seed = 0) {
+  const key = await profileKeyReply(await f.call(`${root}/key`, profile, 'POST', {
+    refreshToken: `mc-alice-${seed}`,
+  }), { ...emptyProfile, mercacount: true });
+  await profileReply(await linkSession(f, root, 'mercadona', `md-alice-${seed}`), {
+    ...bothSessions, active: true, suffix: key.slice(-6),
+  });
+  return key;
+}
+
+test('Perfil vincula y desvincula cada proveedor sin una clave activa', async t => {
+  const f = await fixture(t);
+  const root = '/profiles/12';
+  const mcOnly = { ...emptyProfile, mercacount: true };
+  const mdOnly = { ...emptyProfile, mercadona: true };
+  await profileReply(await linkSession(f, root, 'mercacount', 'mc-alice-0'), mcOnly);
+  await profileReply(await linkSession(f, root, 'mercadona', 'md-alice-0'), bothSessions);
+  await f.restart();
+  const before = f.requests.slice();
+  await profileReply(await f.call(root, profile), bothSessions);
+  await profileReply(await f.call(`${root}/mercadona`, profile, 'DELETE'), mcOnly);
+  await profileReply(await f.call(`${root}/mercacount`, profile, 'DELETE'), emptyProfile);
+  await profileReply(await f.call(root, profile), emptyProfile);
+  assert.deepEqual(f.requests, before);
+  await profileReply(await linkSession(f, root, 'mercadona', 'md-alice-10'), mdOnly);
+  const after = f.requests.slice();
+  await profileReply(await f.call(`${root}/mercacount`, profile, 'DELETE'), mdOnly);
+  assert.deepEqual(f.requests, after);
+});
+
+test('Perfil emite una clave sin relink y conserva sesiones al revocarla', async t => {
+  const f = await fixture(t);
+  const root = '/profiles/12';
+  const key = await bootstrapProfile(f, root);
+  const client = await f.client(key);
+  const previewId = await preparePreview(client);
+  const before = f.requests.slice();
+  await profileReply(await f.call(`${root}/key`, profile, 'POST', { refreshToken: 'mc-other-0' }),
+    { error: 'Ya hay una clave activa.' }, 409);
+  await profileReply(await f.call(root, profile), { ...bothSessions, active: true, suffix: key.slice(-6) });
+  assert.deepEqual(f.requests, before);
+  await profileReply(await f.call(`${root}/key`, profile, 'DELETE'), bothSessions);
+  await assertUnauthorized(await f.call('/mcp', key, 'POST'));
+  await f.restart();
+  await profileReply(await f.call(root, profile), bothSessions);
+  const next = await profileKeyReply(await f.call(`${root}/key`, profile, 'POST', {
+    refreshToken: 'mc-other-0',
+  }), bothSessions);
+  assert.notEqual(next, key);
+  assert.equal(next.split('_')[1], key.split('_')[1]);
+  await assertUnauthorized(await f.call('/mcp', key, 'POST'));
+  const replacement = await f.client(next);
+  assert.deepEqual(f.requests, before);
+  await assertPreviewGone(f, replacement, previewId);
+  assert.equal((await replacement('mercacount_listas')).structuredContent.lists[0].name, 'alice');
+  assert.equal((await replacement('mercadona_carrito')).structuredContent.lines.length, 0);
+  assert.deepEqual(f.rotations, ['mc-alice-0', 'md-alice-0']);
+});
+
+test('Perfil invalida la propuesta al desvincular sin revocar el acceso', async t => {
+  const f = await fixture(t);
+  const root = '/profiles/12';
+  const key = await bootstrapProfile(f, root);
+  const client = await f.client(key);
+  const previewId = await preparePreview(client);
+  const before = f.requests.slice();
+  await profileReply(await f.call(`${root}/mercadona`, profile, 'DELETE'), {
+    active: true, suffix: key.slice(-6), mercacount: true, mercadona: false,
+  });
+  assert.deepEqual(f.requests, before);
+  await assertPreviewGone(f, client, previewId);
+  assert.equal((await client('mercacount_listas')).structuredContent.lists[0].name, 'alice');
+  assert.equal((await client('mercadona_carrito')).isError, true);
+});
+
+test('Perfil desconecta todo solo por el canal privado y sin llamar a proveedores', async t => {
+  const f = await fixture(t);
+  const root = '/profiles/12';
+  const key = await bootstrapProfile(f, root);
+  const client = await f.client(key);
+  const previewId = await preparePreview(client);
+  const before = f.requests.slice();
+  for (const other of [admin, key]) await assertUnauthorized(await f.call(root, other, 'DELETE'));
+  await profileReply(await f.call(root, profile, 'POST'), { error: 'Operación no admitida.' }, 405);
+  await profileReply(await f.call(root, profile), { ...bothSessions, active: true, suffix: key.slice(-6) });
+  assert.deepEqual(f.requests, before);
+  await profileReply(await f.call(root, profile, 'DELETE'), emptyProfile);
+  await f.restart();
+  await profileReply(await f.call(root, profile), emptyProfile);
+  await assertUnauthorized(await f.call('/mcp', key, 'POST'));
+  await profileReply(await f.call(root, profile, 'DELETE'), emptyProfile);
+  assert.deepEqual(f.requests, before);
+  const next = await bootstrapProfile(f, root, 10);
+  await assertPreviewGone(f, await f.client(next), previewId);
 });

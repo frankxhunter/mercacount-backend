@@ -121,19 +121,26 @@ export class Account {
     const current = await storage.get('credential');
     const status = async (credential, apiKey) => json({
       active: !!credential, suffix: credential?.suffix, apiKey,
-      mercacount: !!credential && !!await storage.get('mercacount'),
-      mercadona: !!credential && !!await storage.get('mercadona'),
+      mercacount: !!await storage.get('mercacount'),
+      mercadona: !!await storage.get('mercadona'),
     });
     const method = request.method;
     if (path === '/profile' && method === 'GET') return status(current);
+    if (path === '/profile' && method === 'DELETE') {
+      await storage.delete(['credential', 'mercacount', 'mercadona', 'preview']);
+      return status(null);
+    }
     if (path === '/profile/key' && method === 'DELETE') {
-      await storage.deleteAll();
+      await storage.delete(['credential', 'preview']);
       return status(null);
     }
     if (path === '/profile/key' && method === 'POST') {
       if (current) return failure(409, 'Ya hay una clave activa.');
-      // Si falla la validación no queda una clave activa sin entregar.
-      await link('mercacount', await bodyOf(request), store, fetch.bind(globalThis));
+      // Compatibilidad con el alta de Spring: usar su token inicial solo si
+      // falta la sesión. Si falla la vinculación no se emite la clave.
+      if (!await storage.get('mercacount')) {
+        await link('mercacount', await bodyOf(request), store, fetch.bind(globalThis));
+      }
       const apiKey = 'mc_' + request.headers.get('X-Owner') + '_' + randomBytes(32).toString('hex');
       const credential = { digest: hash(apiKey), suffix: apiKey.slice(-6) };
       await storage.put('credential', credential);
@@ -141,7 +148,6 @@ export class Account {
     }
     const provider = /^\/profile\/(mercacount|mercadona)$/.exec(path)?.[1];
     if (!provider || !['PUT', 'DELETE'].includes(method)) return failure(405, 'Operación no admitida.');
-    if (!current) return failure(409, 'Primero genera una clave.');
     if (method === 'DELETE') await storage.delete([provider, 'preview']);
     else await link(provider, await bodyOf(request), store, fetch.bind(globalThis));
     return status(current);

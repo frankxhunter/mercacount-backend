@@ -98,7 +98,7 @@ El administrador puede revocar una clave perdida con `npm run cuenta -- revocar 
 ## Aislamiento
 
 - `POST /admin/users` y `DELETE /admin/users/{id}` requieren la clave de administración. La clave personal aleatoria tiene 256 bits y solo se usa su hash SHA-256 para seleccionar el Durable Object.
-- `GET /account`, `PUT` y `DELETE /account/{mercacount|mercadona}` y `POST /mcp` requieren la clave personal. El servidor no acepta un usuario de destino en los parámetros. Cada objeto serializa sus solicitudes, incluidas las rotaciones y las escrituras.
+- `GET /account` y `PUT` y `DELETE /account/{mercacount|mercadona}` requieren una clave de la CLI. `POST /mcp` admite tanto esa clave como la de Perfil. El servidor no acepta un usuario de destino en los parámetros. Cada objeto serializa sus solicitudes, incluidas las rotaciones y las escrituras.
 - Cada sesión y propuesta se cifra con AES-256-GCM, un IV aleatorio y el nombre del registro autenticado. HKDF deriva una clave distinta por objeto. Los tokens de los proveedores se usan únicamente para sus respectivas API.
 - El perfil y la utilidad de terminal gestionan las vinculaciones fuera del protocolo MCP. Para producción, limita las solicitudes en Cloudflare y nunca registres cabeceras de autorización ni cuerpos de petición.
 
@@ -121,17 +121,30 @@ Spring obtiene el usuario del principal autenticado. La interfaz no admite elegi
 Todas las respuestas llevan `Cache-Control: no-store`. El estado indica sesiones guardadas y no verifica
 la disponibilidad en tiempo real de los proveedores. No habilites registros de cuerpos o cabeceras de estas rutas.
 
-| Método | Ruta | Efecto |
-| --- | --- | --- |
-| GET | /api/me/mcp | Estado de la clave y de ambas vinculaciones |
-| POST | /api/me/mcp/key | Crea una clave y vincula una sesión independiente de MercaCount |
-| DELETE | /api/me/mcp/key | Revoca la clave y elimina ambas sesiones y la propuesta pendiente del Worker |
-| PUT | /api/me/mcp/mercacount | Vincula de nuevo la cuenta abierta sin compartir la sesión del navegador |
-| PUT | /api/me/mcp/mercadona | Valida y guarda una sesión dedicada con refreshToken y deviceId opcional |
-| DELETE | /api/me/mcp/mercacount o /api/me/mcp/mercadona | Elimina la sesión correspondiente y la propuesta |
+### Contrato privado Spring → Worker
 
-Una cuenta tiene una clave de perfil activa. Solo el alta devuelve la clave completa. El Worker guarda
-su huella y un sufijo para identificarla. La clave personal de Perfil sirve exclusivamente para el MCP.
-Las claves antiguas de la CLI tienen espacios independientes sin propietario de MercaCount asignado.
-Deben revocarse por su ID con la CLI si ya no se necesitan. Desvincular borra la copia del Worker.
-El cierre global en cada proveedor se gestiona por separado.
+Las rutas `/profiles/{id}` requieren `PROFILE_KEY`. No aceptan claves MCP ni la clave de administración.
+El Worker devuelve `active` para la clave y `mercacount` y `mercadona` para las sesiones, incluso sin clave activa.
+`suffix` identifica la clave activa (se omite si no hay clave); solo el alta devuelve `apiKey`.
+
+| Método | Ruta del Worker | Efecto |
+| --- | --- | --- |
+| GET | `/profiles/{id}` | Lee el estado de la clave y de cada sesión por separado |
+| POST | `/profiles/{id}/key` | Emite una clave. Si falta la sesión de MercaCount, valida y vincula el `refreshToken` del cuerpo JSON como antes; si ya existe, conserva la sesión sin consumir el token del cuerpo. Devuelve 409 si ya hay clave activa. |
+| DELETE | `/profiles/{id}/key` | Revoca la clave e invalida la propuesta pendiente. Conserva ambas sesiones. |
+| PUT | `/profiles/{id}/mercacount` | Valida y guarda una sesión dedicada con `refreshToken`, sin exigir una clave |
+| PUT | `/profiles/{id}/mercadona` | Valida y guarda una sesión dedicada con `refreshToken` y `deviceId` opcional, sin exigir una clave |
+| DELETE | `/profiles/{id}/mercacount` o `/profiles/{id}/mercadona` | Elimina solo la sesión elegida e invalida la propuesta, sin exigir ni revocar una clave |
+| DELETE | `/profiles/{id}` | Desconecta todo: revoca la clave y elimina ambas sesiones y la propuesta pendiente |
+
+Se conservan el identificador de perfil y las sesiones cifradas existentes, sin migración. La clave de Perfil
+solo permite usar `/mcp`; las claves antiguas de la CLI siguen en espacios separados y se revocan por ID.
+Desvincular borra la copia del Worker. El cierre global en cada proveedor se gestiona por separado.
+
+**Coordinar el despliegue:** este cambio solo incorpora el contrato privado del Worker. Spring aún no expone
+la nueva acción de desconectar todo en `/api/me/mcp`, ni permite vincular sin clave desde Perfil. No activar
+el nuevo comportamiento en producción mientras la interfaz antigua siga prometiendo que revocar la clave borra
+las sesiones. Coordina la publicación del Worker con los cambios de Spring y de Perfil que distingan revocar,
+desvincular y desconectar todo. El cliente Spring actual puede seguir enviando el JSON de alta; el cliente
+actualizado debe evitar generar un token inicial cuando ya hay una sesión de MercaCount. Las autorizaciones
+OAuth no forman parte de este contrato todavía.
