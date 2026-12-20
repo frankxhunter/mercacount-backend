@@ -98,12 +98,12 @@ function memoryPreviews() {
 export function transfer(source, shop, now = Date.now, previews = memoryPreviews()) {
   let busy = false;
 
-  async function exclusive(operation) {
+  async function exclusive(operation, id) {
     if (busy) throw new UserError('Ya hay una exportación en curso.');
     busy = true;
     try {
       // Consumir antes de cualquier envío, incluso si falla la comprobación.
-      return await operation(await previews.take());
+      return await operation(await previews.take(id));
     } finally {
       busy = false;
     }
@@ -115,10 +115,10 @@ export function transfer(source, shop, now = Date.now, previews = memoryPreviews
         const items = await source.items(listId);
         if (!items.length) throw new UserError('La lista no tiene artículos activos.');
         const plan = await prepare(shop, { listId, items, cart: await shop.cart() });
-        const pending = plan.changes.length ? { id: randomUUID(), expires: now() + 300_000, plan } : null;
-        if (pending) await previews.save(pending);
+        const pending = plan.changes.length && previews.canWrite !== false ? { id: randomUUID(), expires: now() + 300_000, plan } : null;
+        const review = pending && await previews.save(pending);
         return {
-          listId, changes: plan.changes, skipped: plan.skipped, covered: plan.covered,
+          ...review, listId, changes: plan.changes, skipped: plan.skipped, covered: plan.covered,
           previewId: pending?.id ?? null,
           expiresAt: pending ? new Date(pending.expires).toISOString() : null,
         };
@@ -136,6 +136,8 @@ export function transfer(source, shop, now = Date.now, previews = memoryPreviews
             !isDeepStrictEqual(currentCart, plan.cart) || previous.expires <= now()) {
           throw new UserError('Cambió la lista, el catálogo o el carrito, o caducó la vista previa. Prepara otra.');
         }
+        await previews.verify?.();
+        if (previous.expires <= now()) throw new UserError('Vista previa caducada. Prepara otra.');
         // El PUT sustituye todas las líneas. No reintentar si se pierde la respuesta.
         try {
           await shop.update(plan.payload);
@@ -150,7 +152,7 @@ export function transfer(source, shop, now = Date.now, previews = memoryPreviews
           throw new UserError(detail + 'Envío sin verificar. Revisa el carrito de Mercadona antes de repetir.');
         }
         throw new UserError('El carrito recibido difiere del previsto. Compruébalo en Mercadona antes de repetir.');
-      });
+      }, previewId);
     },
   };
 }

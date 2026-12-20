@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test --experimental-test-isolation=none",
+    "test:oauth": "bash integration/oauth.sh",
     "exportar": "node export.mjs",
     "check": "node check.mjs",
     "worker:dev": "cd worker && wrangler dev --local",

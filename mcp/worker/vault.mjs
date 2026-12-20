@@ -1,3 +1,5 @@
+import { clear } from './proposals.mjs';
+
 // Cada objeto tiene una clave distinta. La etiqueta GCM vincula también el registro
 // a su finalidad para impedir intercambiar una sesión por otra.
 const encoder = new TextEncoder();
@@ -27,14 +29,9 @@ export async function vault(ctx, master) {
 
   return {
     get, put,
-    remove: name => storage.delete(name),
-    previews: {
-      async take() {
-        const previous = await get('preview');
-        if (previous) await storage.delete('preview');
-        return previous;
-      },
-      save: value => put('preview', value),
+    async clearProposals() {
+      await clear(storage);
+      await storage.delete('preview');
     },
   };
 }

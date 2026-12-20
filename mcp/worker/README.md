@@ -1,6 +1,8 @@
-# MercaCount remoto para Codex
+# MercaCount remoto por MCP
 
-Un Worker sirve las cinco [herramientas del MCP](../README.md#verificar-y-conectar-con-codex) en `/mcp` mediante Streamable HTTP. Cada persona puede crear su clave y vincular sus cuentas desde **Perfil → Integraciones → MCP** (configuración al final de esta guía). La utilidad de terminal gestiona claves independientes. El Worker no necesita el ordenador encendido. El MCP local por stdio puede seguir funcionando con sesiones distintas.
+Un Worker sirve las [herramientas del MCP](../README.md#verificar-y-conectar-con-codex) en `/mcp` mediante Streamable HTTP. Cada persona puede crear su clave y vincular sus cuentas desde **Perfil → Integraciones → MCP** (configuración al final de esta guía). La utilidad de terminal gestiona claves independientes. El Worker no necesita el ordenador encendido. El MCP local por stdio puede seguir funcionando con sesiones distintas.
+
+El descubrimiento de herramientas incluye los permisos OAuth en `_meta.securitySchemes` cuando OAuth está activo. La confirmación del carrito se anuncia solo si la escritura está activa y la cuenta dispone de un perfil web. El Worker comprueba los permisos también en las llamadas directas.
 
 ## Preparar el Worker
 
@@ -72,18 +74,13 @@ Registra el servidor y abre Codex desde una terminal que tenga la clave personal
 codex mcp add mercacount-cloud --url "$MCP_URL/mcp" --bearer-token-env-var MERCACOUNT_MCP_TOKEN
 ```
 
-Para exigir una aprobación interactiva en Codex antes de llamar a la herramienta de escritura, añade esta sección a `~/.codex/config.toml`.
-
-```toml
-[mcp_servers.mercacount-cloud.tools.mercadona_confirmar_exportacion]
-approval_mode = "prompt"
-```
+Las claves de terminal no tienen un perfil web que pueda aprobar propuestas. Permiten leer y preparar vistas previas. Para escribir utiliza OAuth o una clave generada en Perfil.
 
 Prueba «Usa mercacount-cloud para consultar mis listas y preparar Familia. Muéstrame los cambios y las omisiones sin tocar el carrito». Comprueba que Mercadona acepta las conexiones desde Cloudflare antes de habilitar el uso habitual. La API de la tienda es privada y puede cambiar.
 
 ## Confirmación y revocación
 
-La vista previa se guarda cifrada durante un máximo de cinco minutos de validez. Solo la misma clave puede usar su `previewId` y debe enviar `confirmar: true`. El servidor consume la propuesta antes del envío y vuelve a comprobar catálogo, lista y carrito. Un segundo intento requiere otra vista previa. El cliente debe recoger la aprobación humana, pues quien tenga la clave puede invocar las herramientas directamente. No se tramitan pedidos ni pagos.
+La escritura remota exige una propuesta cifrada vigente y la aprobación del propietario en MercaCount. Comparte con el usuario la `reviewUrl` que devuelve la preparación. Solo se genera con escritura habilitada y permisos suficientes. La referencia caduca a los cinco minutos. La sesión web muestra los cambios y las omisiones. La herramienta `mercadona_confirmar_exportacion` requiere la misma clave de perfil o autorización OAuth y `confirmar: true`. El servidor consume la propuesta una sola vez, comprueba catálogo, lista y carrito y vuelve a verificar el permiso OAuth antes de escribir. Tras un fallo hay que preparar otra propuesta. No se tramitan pedidos ni pagos.
 
 Cada usuario puede retirar una o ambas sesiones. Desvincular elimina la copia del Worker e invalida la vista previa. Para cerrar la sesión en origen utiliza también los controles del proveedor.
 
@@ -148,11 +145,33 @@ Se conservan el identificador de perfil y las sesiones cifradas existentes, sin 
 solo permite usar `/mcp`; las claves antiguas de la CLI siguen en espacios separados y se revocan por ID.
 Desvincular borra la copia del Worker. El cierre global en cada proveedor se gestiona por separado.
 
-**Coordinar el despliegue:** este cambio solo incorpora el contrato privado del Worker. Spring aún no expone
-la nueva acción de desconectar todo en `/api/me/mcp`, ni permite vincular sin clave desde Perfil. No activar
-el nuevo comportamiento en producción mientras la interfaz antigua siga prometiendo que revocar la clave borra
-las sesiones. Coordina la publicación del Worker con los cambios de Spring y de Perfil que distingan revocar,
-desvincular y desconectar todo. El cliente Spring actual siempre envía el JSON de alta y recibiría 409 si ya
-hay una sesión de MercaCount. Antes de publicar el Worker, T2 debe adaptar Spring para enviar el POST sin
-cuerpo cuando ya hay sesión y generar y enviar el token inicial solo cuando falte. Las autorizaciones OAuth
-no forman parte de este contrato todavía.
+Las altas de sesión de MercaCount con `If-None-Match: *` rechazan con 409 la sustitución concurrente. La revocación de la clave conserva las propuestas de otras autorizaciones. Reemplazar o quitar una sesión invalida todas las propuestas de ese perfil.
+
+| Método | Ruta privada del Worker | Efecto |
+| --- | --- | --- |
+| GET | `/profiles/{id}/proposals/{uuid}` | Devuelve la vista previa vigente con asistente y vencimiento |
+| POST | `/profiles/{id}/proposals/{uuid}` | Recibe `{"approved":true}` para aprobar y `{"approved":false}` para cancelar |
+| DELETE | `/profiles/{id}/grants/{grantId}` | Invalida la propuesta de esa autorización tras revocarla en Spring |
+
+## OAuth y publicación gradual
+
+1. Mantén estables `ENCRYPTION_KEY` y `PROFILE_KEY`. Coordina Spring, el Worker y la web para que las versiones antiguas de Perfil no prometan borrar ambas sesiones al revocar la clave. En las nuevas versiones esa operación exige `DELETE /api/me/mcp/key?onlyKey=true`. Para desconectar todo usa `DELETE /api/me/mcp`.
+2. Configura `MCP_INTROSPECTION_SECRET` con 32 bytes aleatorios en hexadecimal en Spring y mediante `npx wrangler secret put MCP_INTROSPECTION_SECRET` en el Worker. El cliente reservado es `mcp-worker`. Mantén este secreto separado de las claves anteriores. No registres cabeceras, cuerpos, referencias ni tokens.
+3. Los interruptores del Worker son variables de texto y están apagados por defecto. Habilita primero `MCP_OAUTH_ENABLED=true` en Spring para clientes piloto y `OAUTH_ENABLED=true` en el Worker. Publica ambas rutas exactas de `vercel.json`. Comprueba en un entorno de prueba que `GET /.well-known/oauth-protected-resource/mcp` devuelve JSON y que el 401 de `/mcp` conserva `WWW-Authenticate`. La navegación de la PWA debe excluir ambas rutas. No publiques los endpoints privados. El transporte MCP admite clientes servidor a servidor y rechaza peticiones con `Origin`.
+4. Cada petición OAuth se valida en `https://api.mercacount.app/oauth2/introspect`. El fallo del emisor devuelve 503 y las claves siguen funcionando. Las listas y artículos exigen `lists:read`, el carrito exige `cart:read` y la preparación requiere ambos permisos. La escritura añade `cart:write` y aprobación web. Habilita `MCP_CART_WRITE_ENABLED=true` en Spring y `CART_WRITE_ENABLED=true` en el Worker solo después de comprobar el flujo con tienda simulada y dos confirmaciones simultáneas.
+5. Para desactivar, apaga primero `CART_WRITE_ENABLED` y después `OAUTH_ENABLED` en el Worker. Desactiva los equivalentes de Spring y retira las autorizaciones. El Worker deja de publicar metadatos sin eliminar sesiones ni claves. Conserva esta versión del contrato de perfil durante la recuperación.
+
+## Prueba local de integración OAuth
+
+Con Java 21, Maven, Node 24, Docker y los puertos locales 18952 y 18953 libres, ejecuta desde la raíz del backend los siguientes comandos.
+
+```bash
+mvn -DskipTests package
+cd mcp
+npm ci
+npm run test:oauth
+```
+
+La prueba levanta PostgreSQL 15 temporal, aplica Flyway, inicia Spring con un usuario piloto y conecta el Worker mediante Miniflare. Descarga los documentos públicos de [ChatGPT](https://chatgpt.com/oauth/client.json) y [Claude](https://claude.ai/oauth/mcp-oauth-client-metadata). Simula ambos clientes, comprueba PKCE, la lectura sin clave, el rechazo del carrito, la revocación individual y la continuidad del otro acceso y de la clave personal. Todo el tráfico de usuario se queda en local. La prueba termina los servicios al salir.
+
+Antes de publicar, comprueba el inicio de sesión desde ambos asistentes en un entorno de pruebas con el proxy público. Verifica los encabezados de descubrimiento y la actualización de la PWA. Mantén la escritura desactivada durante el piloto de lectura.

@@ -1,0 +1,61 @@
+const issuer = 'https://api.mercacount.app';
+const site = 'https://www.mercacount.app';
+const resource = site + '/mcp';
+export const metadataPath = '/.well-known/oauth-protected-resource/mcp';
+
+const lists = ['lists:read'];
+const read = [...lists, 'cart:read'];
+const write = [...read, 'cart:write'];
+const permissions = new Map([
+  ['mercacount_listas', lists],
+  ['mercacount_articulos', lists],
+  ['mercadona_carrito', ['cart:read']],
+  ['mercadona_preparar_exportacion', read],
+  ['mercadona_confirmar_exportacion', write],
+]);
+
+export const enabled = env => env.OAUTH_ENABLED === 'true';
+export const writable = env => env.CART_WRITE_ENABLED === 'true';
+export const scopesForTool = name => permissions.get(name);
+export const required = body => body?.method === 'tools/call' && typeof body.params?.name === 'string'
+  ? scopesForTool(body.params.name) : undefined;
+
+export function metadata(env) {
+  if (!enabled(env)) return new Response(null, { status: 404 });
+  return Response.json({ resource, authorization_servers: [issuer], scopes_supported: writable(env) ? write : read });
+}
+
+export function challenge(env, status = 401, scopes = lists) {
+  const params = [];
+  if (enabled(env)) params.push('resource_metadata="' + site + metadataPath + '"');
+  if (status === 403) params.push('error="insufficient_scope"');
+  if (params.length) params.push('scope="' + scopes.join(' ') + '"');
+  return new Response(null, { status, headers: { 'WWW-Authenticate': 'Bearer' + (params.length ? ' ' + params.join(', ') : '') } });
+}
+
+export function permits(auth, scopes) {
+  return !scopes || scopes.every(s => auth.scopes.includes(s));
+}
+
+export async function introspect(env, token) {
+  if (!enabled(env) || !token || !/^[\w-]{32,1024}$/.test(token)) return null;
+  if (!/^[a-f0-9]{64}$/.test(env.MCP_INTROSPECTION_SECRET)) throw new Error('Missing configuration');
+  const response = await fetch(issuer + '/oauth2/introspect', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+    headers: { Authorization: 'Basic ' + btoa('mcp-worker:' + env.MCP_INTROSPECTION_SECRET) },
+    body: new URLSearchParams({ token, token_type_hint: 'access_token' }),
+  });
+  if (!response.ok) throw new Error('Introspection unavailable');
+  const data = await response.json();
+  if (data.active !== true || data.iss !== issuer || data.token_type !== 'Bearer' ||
+      !Array.isArray(data.aud) || data.aud.length !== 1 || data.aud[0] !== resource ||
+      !Number.isSafeInteger(data.exp) || data.exp * 1000 <= Date.now() ||
+      typeof data.sub !== 'string' || !/^[1-9]\d{0,18}$/.test(data.sub) ||
+      typeof data.client_id !== 'string' || !data.client_id.trim() ||
+      typeof data.authorization_id !== 'string' || !/^[\w-]{1,128}$/.test(data.authorization_id) ||
+      typeof data.scope !== 'string') return null;
+  const scopes = data.scope.split(' ');
+  if (!scopes.some(s => read.includes(s)) || scopes.some(s => !write.includes(s) && s !== 'offline_access')) return null;
+  return { user: data.sub, id: data.authorization_id, client: data.client_id, expires: data.exp * 1000,
+    label: typeof data.client_name === 'string' && data.client_name.trim() ? data.client_name : data.client_id, scopes };
+}
