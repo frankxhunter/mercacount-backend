@@ -1,6 +1,7 @@
 package com.mercacount.controllers;
 
 import com.mercacount.models.User;
+import com.mercacount.services.McpGrants;
 import com.mercacount.services.CurrentUserService;
 import com.mercacount.services.McpProfileService;
 import com.mercacount.services.RefreshTokenService;
@@ -31,6 +32,10 @@ class McpProfileControllerTest {
     private final User user = new User();
     private HttpServer server;
     private MockMvc mvc;
+    private static final String ID = "77309df1-213a-4442-9f22-d57db76be70d";
+    private final McpGrants grants = mock(McpGrants.class);
+    private boolean linked;
+    private String precondition;
     private int postStatus = 200;
 
     @BeforeEach
@@ -41,19 +46,24 @@ class McpProfileControllerTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             String method = exchange.getRequestMethod();
+            precondition = exchange.getRequestHeaders().getFirst("If-None-Match");
             requests.add(method + " " + exchange.getRequestURI() + " " + new String(exchange.getRequestBody().readAllBytes()));
             int code = method.equals("POST") ? postStatus : 200;
             if (!("Bearer " + "c".repeat(64)).equals(exchange.getRequestHeaders().getFirst("Authorization"))) code = 401;
             String value = code != 200 ? "private-error" :
                     "{\"active\":" + !method.equals("GET") + ",\"mercacount\":true,\"mercadona\":false," +
                             "\"suffix\":\"bbbbbb\",\"apiKey\":\"" + KEY + "\"}";
+            if (method.equals("GET") && !linked) value = value.replace("mercacount\":true", "mercacount\":false");
+            if (exchange.getRequestURI().getPath().endsWith("/proposals/" + ID)) value = method.equals("POST")
+                    ? "{\"ok\":true}" : "{\"previewId\":\"" + ID + "\",\"changes\":[],\"covered\":[],\"skipped\":[],\"apiKey\":\"secret\"}";
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(code, value.length());
             exchange.getResponseBody().write(value.getBytes());
             exchange.close();
         });
         server.start();
-        var service = new McpProfileService(tokens, "c".repeat(64), "http://127.0.0.1:" + server.getAddress().getPort());
+        when(grants.allowsOAuth(42)).thenReturn(true);
+        var service = new McpProfileService(grants, true, tokens, "c".repeat(64), "http://127.0.0.1:" + server.getAddress().getPort());
         mvc = MockMvcBuilders.standaloneSetup(new McpProfileController(users, service)).build();
     }
 
@@ -69,7 +79,8 @@ class McpProfileControllerTest {
                 .content("{\"refreshToken\":\"shop\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.apiKey").doesNotExist());
         mvc.perform(delete(URL + "/mercadona").principal(principal)).andExpect(status().isOk());
         mvc.perform(delete(URL + "/mercacount").principal(principal)).andExpect(status().isOk());
-        mvc.perform(delete(URL + "/key").principal(principal)).andExpect(status().isOk());
+        mvc.perform(delete(URL + "/key").principal(principal)).andExpect(status().isConflict());
+        mvc.perform(delete(URL + "/key?onlyKey=true").principal(principal)).andExpect(status().isOk());
         assertEquals(List.of("GET /profiles/42 ", "POST /profiles/42/key {\"refreshToken\":\"isolated-session\"}",
                 "GET /profiles/42 ", "PUT /profiles/42/mercadona {\"refreshToken\":\"shop\"}",
                 "DELETE /profiles/42/mercadona ", "DELETE /profiles/42/mercacount ", "DELETE /profiles/42/key "), requests);
@@ -86,8 +97,43 @@ class McpProfileControllerTest {
         verify(tokens).revokeRefreshToken("isolated-session");
     }
 
+    @Test void existingSessionIsReusedWithoutIssuingAnotherRefreshToken() throws Exception {
+        linked = true;
+        mvc.perform(put(URL + "/mercacount").principal(principal)).andExpect(status().isOk());
+        mvc.perform(post(URL + "/key").principal(principal)).andExpect(status().isOk());
+        assertEquals(List.of("GET /profiles/42 ", "GET /profiles/42 ", "POST /profiles/42/key "), requests);
+        verifyNoInteractions(tokens);
+    }
+
+    @Test void linkWithoutKeyAndScopeRevocationsToPrincipal() throws Exception {
+        when(grants.list(42)).thenReturn(List.of(new McpGrants.Grant(ID, "app", "App", List.of("lists:read"))));
+        mvc.perform(put(URL + "/mercacount").principal(principal)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.applications[0].scopes[0]").value("lists:read"));
+        assertEquals("*", precondition);
+        assertEquals("PUT /profiles/42/mercacount {\"refreshToken\":\"isolated-session\"}", requests.get(1));
+        mvc.perform(delete(URL + "/applications/" + ID).principal(principal)).andExpect(status().isNotFound());
+        assertEquals(2, requests.size());
+        when(grants.revoke(42, ID)).thenReturn(true);
+        mvc.perform(delete(URL + "/applications/" + ID).principal(principal)).andExpect(status().isOk());
+        assertEquals("DELETE /profiles/42/grants/" + ID + " ", requests.get(2));
+        mvc.perform(delete(URL).principal(principal)).andExpect(status().isOk());
+        verify(grants).revokeAll(42);
+        assertEquals("DELETE /profiles/42 ", requests.getLast());
+    }
+
+    @Test void previewAndDecisionUseAuthenticatedOwner() throws Exception {
+        String path = "/proposals/" + ID;
+        mvc.perform(get(URL + path).principal(principal)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.apiKey").doesNotExist()).andExpect(jsonPath("$.previewId").value(ID));
+        mvc.perform(post(URL + path).principal(principal).contentType("application/json")
+            .content("{\"approved\":\"true\"}")).andExpect(status().isBadRequest());
+        mvc.perform(post(URL + path).principal(principal).contentType("application/json")
+            .content("{\"approved\":true,\"userId\":9}")).andExpect(status().isNoContent());
+        assertEquals(List.of("GET /profiles/42" + path + " ", "POST /profiles/42" + path + " {\"approved\":true}"), requests);
+    }
+
     @Test void disabledWithoutSecret() {
-        var service = new McpProfileService(tokens, "", "https://example.test");
+        var service = new McpProfileService(grants, false, tokens, "", "https://example.test");
         assertEquals(503, assertThrows(McpProfileService.Failure.class, () -> service.linkMercaCount(user, true)).status);
         verifyNoInteractions(tokens);
     }

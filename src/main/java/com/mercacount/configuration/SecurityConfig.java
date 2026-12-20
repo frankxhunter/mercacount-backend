@@ -103,6 +103,12 @@ public class SecurityConfig {
         config.setAllowCredentials(false);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        CorsConfiguration consent = new CorsConfiguration();
+        consent.setAllowedOrigins(List.of("https://www.mercacount.app"));
+        consent.setAllowCredentials(true);
+        consent.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
+        consent.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
+        source.registerCorsConfiguration("/api/me/mcp/consent/**", consent);
         source.registerCorsConfiguration("/**", config);
         return source;
     }

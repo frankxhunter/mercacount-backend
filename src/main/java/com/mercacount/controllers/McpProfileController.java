@@ -37,8 +37,33 @@ public class McpProfileController {
     }
 
     @DeleteMapping("/key")
-    public ResponseEntity<Status> revoke(Principal principal) {
+    public ResponseEntity<Status> revoke(Principal principal, @RequestParam(defaultValue = "false") boolean onlyKey) {
+        // La interfaz anterior prometía borrar también las sesiones.
+        if (!onlyKey) throw new McpProfileService.Failure(409);
         return result(profiles.revoke(users.get(principal)));
+    }
+
+    @DeleteMapping
+    public ResponseEntity<Status> disconnect(Principal principal) {
+        return result(profiles.disconnect(users.get(principal)));
+    }
+
+    @DeleteMapping("/applications/{id}")
+    public ResponseEntity<Status> revokeApplication(Principal principal, @PathVariable String id) {
+        return result(profiles.revokeApplication(users.get(principal), id));
+    }
+
+    @GetMapping("/proposals/{id}")
+    public ResponseEntity<McpProfileService.Proposal> proposal(Principal principal, @PathVariable String id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(profiles.proposal(users.get(principal), id));
+    }
+
+    @PostMapping("/proposals/{id}")
+    public ResponseEntity<Void> decide(Principal principal, @PathVariable String id,
+                                       @RequestBody com.fasterxml.jackson.databind.JsonNode decision) {
+        if (!decision.path("approved").isBoolean()) throw new McpProfileService.Failure(400);
+        profiles.decide(users.get(principal), id, decision.get("approved").booleanValue());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @PutMapping("/mercacount")

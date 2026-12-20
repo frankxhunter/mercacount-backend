@@ -31,7 +31,7 @@ export async function link(provider, body, vault, fetchFn) {
   }, fetchFn);
   if (provider === 'mercacount') await candidate.lists();
   else await candidate.cart();
-  await vault.remove('preview');
+  await vault.clearProposals();
   await vault.put(provider, { ...rotated, deviceId });
 }
 
@@ -51,5 +51,5 @@ export async function accounts(vault, fetchFn) {
       },
     }, fetchFn);
   }
-  return { source: await load('mercacount'), shop: await load('mercadona'), previews: vault.previews };
+  return { source: await load('mercacount'), shop: await load('mercadona') };
 }

@@ -3,17 +3,21 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { createServer } from '../mcp.mjs';
 import { UserError } from '../clients.mjs';
 import { accounts, link } from './accounts.mjs';
+import { challenge, enabled, introspect, metadata, metadataPath, permits, required, scopesForTool, writable } from './oauth.mjs';
+import { clear, expire, proposals, review } from './proposals.mjs';
 import { vault } from './vault.mjs';
 
 const hex = /^[a-f0-9]{64}$/;
 const personal = /^mc_[a-f0-9]{64}$/;
 const profileKey = /^mc_([a-f0-9]{64})_[a-f0-9]{64}$/;
-const profileRoute = /^\/profiles\/([1-9]\d{0,18})(\/(?:key|mercacount|mercadona))?$/;
+const profileRoute = /^\/profiles\/([1-9]\d{0,18})(\/(?:key|mercacount|mercadona|grants\/[\w-]{1,128}|proposals\/[0-9a-f-]{36}))?$/;
 const providerPath = /^\/account\/(mercacount|mercadona)$/;
 const json = (body, status = 200) => Response.json(body, { status });
 const failure = (status, error) => json({ error }, status);
 const unauthorized = () => new Response(null, { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } });
 const hash = key => createHash('sha256').update(key).digest('hex');
+
+const ownerId = (env, id) => createHmac('sha256', env.ENCRYPTION_KEY).update('profile/' + id).digest('hex');
 
 async function route(request, env) {
   const url = new URL(request.url);
@@ -21,6 +25,7 @@ async function route(request, env) {
   if (url.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
     return failure(403, 'Se requiere HTTPS.');
   }
+  if (path === metadataPath && request.method === 'GET' && !url.search) return metadata(env);
   if (url.search || request.headers.has('Origin')) return failure(403, 'Origen no admitido.');
   if (!hex.test(env.ADMIN_KEY) || !hex.test(env.ENCRYPTION_KEY) || env.ADMIN_KEY === env.ENCRYPTION_KEY) {
     return failure(503, 'Revisa la configuración del Worker.');
@@ -35,8 +40,9 @@ async function route(request, env) {
   if (profile) {
     if (!hex.test(env.PROFILE_KEY) || !hex.test(key) ||
         !timingSafeEqual(Buffer.from(key), Buffer.from(env.PROFILE_KEY))) return unauthorized();
-    const owner = createHmac('sha256', env.ENCRYPTION_KEY).update('profile/' + profile[1]).digest('hex');
+    const owner = ownerId(env, profile[1]);
     const headers = { 'X-Owner': owner, 'Content-Type': request.headers.get('Content-Type') || '' };
+    if (request.headers.get('If-None-Match') === '*') headers['If-None-Match'] = '*';
     return account('profile/' + owner).fetch('https://internal/profile' + (profile[2] || ''), {
       method, headers, body: request.body,
     });
@@ -50,21 +56,40 @@ async function route(request, env) {
     if (!result.ok) return failure(503, 'No se pudo crear la clave.');
     return json({ id, apiKey }, 201);
   }
-  const owner = profileKey.exec(key)?.[1];
-  if (!personal.test(key) && !(owner && path === '/mcp')) return unauthorized();
+  let owner = profileKey.exec(key)?.[1];
+  let auth;
+  if (!personal.test(key) && !(owner && path === '/mcp')) {
+    if (path !== '/mcp') return unauthorized();
+    try {
+      auth = await introspect(env, key);
+    } catch {
+      return failure(503, 'No se pudo verificar el acceso.');
+    }
+    if (!auth) {
+      let scopes;
+      if (enabled(env) && method === 'POST') {
+        try { scopes = required(await bodyOf(request)); } catch { /* sin operación */ }
+      }
+      return challenge(env, 401, scopes);
+    }
+    owner = ownerId(env, auth.user);
+  }
   if (path === '/mcp') {
     if (method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   } else if (!(path === '/account' && method === 'GET') &&
       !(providerPath.test(path) && ['PUT', 'DELETE'].includes(method))) {
     return failure(404, 'Ruta desconocida.');
   }
-  // El objeto se elige exclusivamente con el hash de la clave. Nunca se reenvía
-  // la cabecera de autorización ni se permite invocar las rutas internas.
+  // Nunca copiar cabeceras internas del cliente. El objeto recibe el token OAuth
+  // para revalidar el permiso de escritura justo antes del envío.
   const headers = new Headers();
   for (const field of ['Accept', 'Content-Type', 'MCP-Protocol-Version']) {
     if (request.headers.has(field)) headers.set(field, request.headers.get(field));
   }
-  if (owner) headers.set('X-Key-Hash', hash(key));
+  if (auth) {
+    headers.set('X-Grant', Buffer.from(JSON.stringify(auth)).toString('base64'));
+    headers.set('X-Access', key);
+  } else if (owner) headers.set('X-Key-Hash', hash(key));
   return account(owner ? 'profile/' + owner : hash(key)).fetch('https://internal' + path, { method, headers, body: request.body });
 }
 
@@ -81,17 +106,18 @@ export default {
   },
 };
 
-async function bodyOf(request) {
-  if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') {
-    throw new UserError('Se requiere JSON.');
-  }
+async function bodyOf(request, { optional = false } = {}) {
+  const isJson = request.headers.get('content-type')?.split(';')[0].trim() === 'application/json';
+  if (!isJson && !optional) throw new UserError('Se requiere JSON.');
   const decoder = new TextDecoder();
   let text = '', size = 0;
   for await (const part of request.body ?? []) {
     size += part.byteLength;
+    if (!isJson && size > 0) throw new UserError('Se requiere JSON.');
     if (size > 65536) throw new UserError('Solicitud demasiado grande.');
     text += decoder.decode(part, { stream: true });
   }
+  if (optional && size === 0) return;
   try {
     const data = JSON.parse(text + decoder.decode());
     if (data && typeof data === 'object' && !Array.isArray(data)) return data;
@@ -115,25 +141,49 @@ export class Account {
     return result;
   }
 
+  alarm() {
+    const result = this.ready.then(async () => expire(this.ctx.storage, await vault(this.ctx, this.env.ENCRYPTION_KEY)));
+    this.ready = result.catch(() => undefined);
+    return result;
+  }
+
   async profile(request, path) {
     const storage = this.ctx.storage;
     const store = await vault(this.ctx, this.env.ENCRYPTION_KEY);
     const current = await storage.get('credential');
     const status = async (credential, apiKey) => json({
       active: !!credential, suffix: credential?.suffix, apiKey,
-      mercacount: !!credential && !!await storage.get('mercacount'),
-      mercadona: !!credential && !!await storage.get('mercadona'),
+      mercacount: !!await storage.get('mercacount'),
+      mercadona: !!await storage.get('mercadona'),
     });
     const method = request.method;
+    if (path.startsWith('/profile/grants/') && method === 'DELETE') {
+      await clear(storage, 'oauth-' + path.split('/').at(-1));
+      return json({ ok: true });
+    }
+    if (path.startsWith('/profile/proposals/') && ['GET', 'POST'].includes(method)) {
+      return review(storage, store, this.env, path.split('/').at(-1), method === 'POST' ? await bodyOf(request) : undefined);
+    }
     if (path === '/profile' && method === 'GET') return status(current);
+    if (path === '/profile' && method === 'DELETE') {
+      await clear(storage);
+      await storage.delete(['credential', 'mercacount', 'mercadona', 'preview']);
+      return status(null);
+    }
     if (path === '/profile/key' && method === 'DELETE') {
-      await storage.deleteAll();
+      await clear(storage, 'key');
+      await storage.delete(['credential', 'preview']);
       return status(null);
     }
     if (path === '/profile/key' && method === 'POST') {
       if (current) return failure(409, 'Ya hay una clave activa.');
-      // Si falla la validación no queda una clave activa sin entregar.
-      await link('mercacount', await bodyOf(request), store, fetch.bind(globalThis));
+      if (await storage.get('mercacount')) {
+        const body = await bodyOf(request, { optional: true });
+        if (body) return failure(409, 'Ya hay una sesión de MercaCount vinculada. Envía la solicitud sin cuerpo.');
+      } else {
+        // Si falla la vinculación inicial no se emite la clave.
+        await link('mercacount', await bodyOf(request), store, fetch.bind(globalThis));
+      }
       const apiKey = 'mc_' + request.headers.get('X-Owner') + '_' + randomBytes(32).toString('hex');
       const credential = { digest: hash(apiKey), suffix: apiKey.slice(-6) };
       await storage.put('credential', credential);
@@ -141,9 +191,12 @@ export class Account {
     }
     const provider = /^\/profile\/(mercacount|mercadona)$/.exec(path)?.[1];
     if (!provider || !['PUT', 'DELETE'].includes(method)) return failure(405, 'Operación no admitida.');
-    if (!current) return failure(409, 'Primero genera una clave.');
-    if (method === 'DELETE') await storage.delete([provider, 'preview']);
-    else await link(provider, await bodyOf(request), store, fetch.bind(globalThis));
+    if (method === 'PUT' && request.headers.get('If-None-Match') === '*' && await storage.get(provider))
+      return failure(409, 'Ya existe una sesión.');
+    if (method === 'DELETE') {
+      await clear(storage);
+      await storage.delete([provider, 'preview']);
+    } else await link(provider, await bodyOf(request), store, fetch.bind(globalThis));
     return status(current);
   }
 
@@ -160,11 +213,15 @@ export class Account {
     }
     if (pathname.startsWith('/profile')) return this.profile(request, pathname);
     const digest = request.headers.get('X-Key-Hash');
-    if (digest) {
+    const grant = request.headers.get('X-Grant');
+    const auth = grant && JSON.parse(Buffer.from(grant, 'base64').toString());
+    if (auth) {
+      if (auth.expires <= Date.now()) return challenge(this.env);
+    } else if (digest) {
       // Comprobar dentro de la cola, también si se revocó mientras esperaba.
       const credential = await storage.get('credential');
-      if (!credential || !timingSafeEqual(Buffer.from(digest), Buffer.from(credential.digest))) return unauthorized();
-    } else if (!await storage.get('active')) return unauthorized();
+      if (!credential || !timingSafeEqual(Buffer.from(digest), Buffer.from(credential.digest))) return challenge(this.env);
+    } else if (!await storage.get('active')) return pathname === '/mcp' ? challenge(this.env) : unauthorized();
     const store = await vault(this.ctx, this.env.ENCRYPTION_KEY);
     if (pathname === '/account') {
       return json({ mercacount: !!await store.get('mercacount'), mercadona: !!await store.get('mercadona') });
@@ -179,7 +236,24 @@ export class Account {
       return json({ linked: true });
     }
     const parsedBody = await bodyOf(request);
-    const server = createServer(await accounts(store, fetch.bind(globalThis)));
+    const scopes = required(parsedBody);
+    if (auth && !permits(auth, scopes)) return challenge(this.env, 403, scopes);
+    // Las claves de terminal no tienen propietario web que pueda aprobar.
+    const canWrite = writable(this.env) && !!(digest || auth) && (!auth || auth.scopes.includes('cart:write'));
+    if (!canWrite && scopes?.includes('cart:write')) return challenge(this.env, 403, scopes);
+    const origin = auth ? 'oauth-' + auth.id : 'key';
+    const verify = async () => {
+      if (!auth) return;
+      const next = await introspect(this.env, request.headers.get('X-Access')).catch(() => null);
+      if (!next || next.id !== auth.id || next.client !== auth.client || next.user !== auth.user || !permits(next, scopes))
+        throw new UserError('No se pudo revalidar la autorización.');
+    };
+    const services = await accounts(store, fetch.bind(globalThis));
+    services.previews = proposals(storage, store, origin, auth?.label ?? 'Clave personal', canWrite, verify);
+    const server = createServer(services, {
+      oauthScopes: enabled(this.env) ? scopesForTool : undefined,
+      advertiseWrite: writable(this.env) && !!(digest || auth),
+    });
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined, enableJsonResponse: true,
     });

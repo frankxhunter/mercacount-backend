@@ -9,6 +9,7 @@ import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { expire } from './proposals.mjs';
 import { vault } from './vault.mjs';
 
 const admin = 'a'.repeat(64);
@@ -34,13 +35,23 @@ test('cifrado autenticado por usuario y registro, con IV distinto en cada escrit
 });
 
 function providers() {
-  const writes = [], rotations = [], invalid = new Set(), issued = new Map();
+  const tokens = new Map(), checks = [];
+  const requests = [], writes = [], rotations = [], invalid = new Set(), issued = new Map();
   const product = { id: '23', display_name: 'Arroz', packaging: 'Caja', published: true,
     price_instructions: { selling_method: 0, unit_selector: true } };
   async function mock(request) {
     const { hostname, pathname } = new URL(request.url);
     const mc = hostname === 'api.mercacount.app';
+    if (mc && pathname === '/oauth2/introspect') {
+      if (request.headers.get('authorization') !== 'Basic ' + btoa('mcp-worker:' + 'd'.repeat(64))) return new Response(null, { status: 401 });
+      const token = new URLSearchParams(await request.text()).get('token');
+      checks.push(token);
+      const data = tokens.get(token);
+      if (data === 'offline') return new Response(null, { status: 503 });
+      return Response.json(data ?? { active: false });
+    }
     if (!mc && hostname !== 'tienda.mercadona.es') return new Response(null, { status: 404 });
+    requests.push(`${request.method} ${hostname}${pathname}`);
     if (request.method === 'POST') {
       const body = await request.json();
       const refresh = mc ? body.refreshToken : body.refresh_token;
@@ -70,10 +81,10 @@ function providers() {
     }
     return new Response(null, { status: 404 });
   }
-  return { mock, writes, rotations, invalid };
+  return { mock, tokens, checks, requests, writes, rotations, invalid };
 }
 
-async function fixture(t) {
+async function fixture(t, flags = { CART_WRITE_ENABLED: 'true' }) {
   const api = providers();
   const config = JSON.parse(readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8'));
   const dir = mkdtempSync(join(tmpdir(), 'mc-worker-'));
@@ -82,7 +93,7 @@ async function fixture(t) {
   const start = () => new Miniflare(convertV4MiniflareOptions({
     modules: true, script: bundle.outputFiles[0].text, cf: false,
     compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
-    bindings: { ADMIN_KEY: admin, ENCRYPTION_KEY: master, PROFILE_KEY: profile },
+    bindings: { ADMIN_KEY: admin, ENCRYPTION_KEY: master, PROFILE_KEY: profile, MCP_INTROSPECTION_SECRET: 'd'.repeat(64), ...flags },
     durableObjects: { ACCOUNTS: { className: 'Account', useSQLite: true } },
     resourcePersistencePath: dir, isolatedResourcePersistencePath: dir, outboundService: api.mock,
   }));
@@ -128,6 +139,7 @@ test('Worker rechaza claves desconocidas, origen web, administración ajena y cl
     refreshToken: 'example', customerId: 'otro-usuario',
   })).status, 400);
   await link(apiKey, 'alice');
+  assert.equal((await call('/mcp', apiKey, 'POST', rpc('mercadona_confirmar_exportacion'))).status, 403);
   const error = await call('/account/mercadona', apiKey, 'PUT', { refreshToken: 'incorrecto' });
   assert.equal(error.status, 400);
   assert.doesNotMatch(await error.text(), /privada|incorrecto/);
@@ -159,16 +171,25 @@ test('dos clientes HTTP aíslan sesiones, renuevan en paralelo y conservan la ro
 
 test('vista previa privada y persistente, confirmación explícita de un solo uso y desvinculación', async t => {
   const f = await fixture(t);
-  const { apiKey: a } = await f.newUser(), { apiKey: b } = await f.newUser();
-  await f.link(a, 'alice');
-  await f.link(b, 'bob');
+  const create = async (id, name) => {
+    const path = '/profiles/' + id;
+    const r = await f.call(path + '/key', profile, 'POST', { refreshToken: 'mc-' + name + '-0' });
+    await f.call(path + '/mercadona', profile, 'PUT', { refreshToken: 'md-' + name + '-0' });
+    return (await r.json()).apiKey;
+  };
+  const a = await create(12, 'alice'), b = await create(34, 'bob');
   const alice = await f.client(a), bob = await f.client(b);
   const prepare = 'mercadona_preparar_exportacion', confirm = 'mercadona_confirmar_exportacion';
   const { previewId } = (await alice(prepare, { listId: 1 })).structuredContent;
   const args = { previewId, confirmar: true };
   assert.ok((await bob(confirm, args)).isError);
   assert.ok((await alice(confirm, { previewId, confirmar: false })).isError);
+  assert.ok((await alice(confirm, args)).isError);
+  const review = '/proposals/' + previewId;
+  assert.equal((await f.call('/profiles/34' + review, profile)).status, 404);
+  assert.equal((await f.call('/profiles/12' + review, a, 'POST', { approved: true })).status, 401);
   assert.deepEqual(f.writes, []);
+  assert.equal((await f.call('/profiles/12' + review, profile, 'POST', { approved: true })).status, 200);
   await f.restart();
   const resumed = await f.client(a);
   const results = await Promise.all([resumed(confirm, args), resumed(confirm, args)]);
@@ -177,11 +198,12 @@ test('vista previa privada y persistente, confirmación explícita de un solo us
   const other = await f.client(b);
   const pending = (await other(prepare, { listId: 1 })).structuredContent;
   for (const provider of ['mercadona', 'mercacount']) {
-    assert.equal((await f.call('/account/' + provider, b, 'DELETE')).status, 200);
+    assert.equal((await f.call('/profiles/34/' + provider, profile, 'DELETE')).status, 200);
   }
   assert.ok((await other('mercacount_listas')).isError);
   assert.ok((await other('mercadona_carrito')).isError);
-  await f.link(b, 'carol');
+  await linkSession(f, '/profiles/34', 'mercacount', 'mc-carol-0');
+  await linkSession(f, '/profiles/34', 'mercadona', 'md-carol-0');
   assert.ok((await other(confirm, { previewId: pending.previewId, confirmar: true })).isError);
   assert.equal(f.writes.length, 1);
 });
@@ -212,6 +234,10 @@ test('Perfil gestiona una clave por usuario, sin dar permisos de gestión al cli
   assert.equal((await f.call(a, admin)).status, 401);
   assert.equal((await f.call(a, profile, 'GET', null, { Origin: 'https://www.mercacount.app' })).status, 403);
   const create = (user, token) => f.call(user + '/key', profile, 'POST', { refreshToken: token });
+  await profileReply(await f.call(`${a}/key`, profile, 'POST'), { error: 'Se requiere un objeto JSON.' }, 400);
+  await profileReply(await create(a, ''), { error: 'Comprueba los datos de vinculación.' }, 400);
+  assert.deepEqual(await state(a), empty);
+  assert.deepEqual(f.requests, []);
   assert.equal((await create(a, 'bad')).status, 400);
   assert.deepEqual(await state(a), empty);
   const results = await Promise.all([create(a, 'mc-alice-0'), create(a, 'mc-alice-10')]);
@@ -240,10 +266,280 @@ test('Perfil gestiona una clave por usuario, sin dar permisos de gestión al cli
   await f.call(a + '/mercadona', profile, 'DELETE');
   assert.deepEqual(await state(a), linked);
   await f.call(a + '/key', profile, 'DELETE');
-  assert.deepEqual(await state(a), empty);
+  assert.deepEqual(await state(a), { ...empty, mercacount: true });
   assert.equal((await f.call('/mcp', apiKey, 'POST')).status, 401);
-  const next = await (await create(a, 'mc-alice-30')).json();
-  assert.notEqual(next.apiKey, apiKey);
+  const next = await profileKeyReply(await f.call(`${a}/key`, profile, 'POST'), { ...empty, mercacount: true });
+  assert.notEqual(next, apiKey);
   assert.equal((await f.call('/mcp', apiKey, 'POST')).status, 401);
   assert.deepEqual(f.writes, []);
+});
+
+const emptyProfile = { active: false, mercacount: false, mercadona: false };
+const bothSessions = { ...emptyProfile, mercacount: true, mercadona: true };
+
+async function profileReply(response, expected, status = 200) {
+  assert.equal(response.status, status);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await response.json(), expected);
+}
+
+async function profileKeyReply(response, expected) {
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const { apiKey, ...state } = await response.json();
+  assert.match(apiKey, /^mc_[a-f0-9]{64}_[a-f0-9]{64}$/);
+  assert.deepEqual(state, { ...expected, active: true, suffix: apiKey.slice(-6) });
+  return apiKey;
+}
+
+async function assertUnauthorized(response) {
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.get('www-authenticate'), 'Bearer');
+  assert.equal(await response.text(), '');
+}
+
+async function assertPreviewGone(f, client, previewId) {
+  const before = f.requests.slice();
+  const result = await client('mercadona_confirmar_exportacion', { previewId, confirmar: true });
+  assert.equal(result.isError, true);
+  assert.deepEqual(result.content, [{ type: 'text', text: 'Vista previa caducada, sustituida o ya utilizada. Prepara otra.' }]);
+  assert.deepEqual(f.requests, before);
+  assert.deepEqual(f.writes, []);
+}
+
+const linkSession = (f, root, provider, refreshToken) =>
+  f.call(`${root}/${provider}`, profile, 'PUT', { refreshToken });
+
+async function preparePreview(client) {
+  const result = await client('mercadona_preparar_exportacion', { listId: 1 });
+  assert.ok(result.structuredContent?.previewId);
+  return result.structuredContent.previewId;
+}
+
+async function bootstrapProfile(f, root, seed = 0) {
+  const key = await profileKeyReply(await f.call(`${root}/key`, profile, 'POST', {
+    refreshToken: `mc-alice-${seed}`,
+  }), { ...emptyProfile, mercacount: true });
+  await profileReply(await linkSession(f, root, 'mercadona', `md-alice-${seed}`), {
+    ...bothSessions, active: true, suffix: key.slice(-6),
+  });
+  return key;
+}
+
+test('Perfil vincula y desvincula cada proveedor sin una clave activa', async t => {
+  const f = await fixture(t);
+  const root = '/profiles/12';
+  const mcOnly = { ...emptyProfile, mercacount: true };
+  const mdOnly = { ...emptyProfile, mercadona: true };
+  await profileReply(await linkSession(f, root, 'mercacount', 'mc-alice-0'), mcOnly);
+  await profileReply(await linkSession(f, root, 'mercadona', 'md-alice-0'), bothSessions);
+  await f.restart();
+  const before = f.requests.slice();
+  await profileReply(await f.call(root, profile), bothSessions);
+  await profileReply(await f.call(`${root}/mercadona`, profile, 'DELETE'), mcOnly);
+  await profileReply(await f.call(`${root}/mercacount`, profile, 'DELETE'), emptyProfile);
+  await profileReply(await f.call(root, profile), emptyProfile);
+  assert.deepEqual(f.requests, before);
+  await profileReply(await linkSession(f, root, 'mercadona', 'md-alice-10'), mdOnly);
+  const after = f.requests.slice();
+  await profileReply(await f.call(`${root}/mercacount`, profile, 'DELETE'), mdOnly);
+  assert.deepEqual(f.requests, after);
+});
+
+test('Perfil emite una clave sin relink y conserva sesiones al revocarla', async t => {
+  const f = await fixture(t);
+  const root = '/profiles/12';
+  const key = await bootstrapProfile(f, root);
+  const client = await f.client(key);
+  const previewId = await preparePreview(client);
+  const before = f.requests.slice();
+  await profileReply(await f.call(`${root}/key`, profile, 'POST', { refreshToken: 'mc-other-0' }),
+    { error: 'Ya hay una clave activa.' }, 409);
+  await profileReply(await f.call(root, profile), { ...bothSessions, active: true, suffix: key.slice(-6) });
+  assert.deepEqual(f.requests, before);
+  await profileReply(await f.call(`${root}/key`, profile, 'DELETE'), bothSessions);
+  await assertUnauthorized(await f.call('/mcp', key, 'POST'));
+  await f.restart();
+  await profileReply(await f.call(root, profile), bothSessions);
+  const keyPath = `${root}/key`;
+  const conflict = { error: 'Ya hay una sesión de MercaCount vinculada. Envía la solicitud sin cuerpo.' };
+  const rejected = async (body, status, expected, headers) => {
+    await profileReply(await f.call(keyPath, profile, 'POST', body, headers), expected, status);
+    await profileReply(await f.call(root, profile), bothSessions);
+    assert.deepEqual(f.requests, before);
+  };
+  await rejected({ refreshToken: 'mc-other-0' }, 409, conflict);
+  await rejected({}, 409, conflict);
+  await rejected(['mc-other-0'], 400, { error: 'Se requiere un objeto JSON.' });
+  await rejected({ refreshToken: 'mc-other-0' }, 400, { error: 'Se requiere JSON.' }, { 'Content-Type': 'text/plain' });
+  const next = await profileKeyReply(await f.call(keyPath, profile, 'POST', undefined, {
+    'Content-Type': '',
+  }), bothSessions);
+  assert.notEqual(next, key);
+  assert.equal(next.split('_')[1], key.split('_')[1]);
+  await assertUnauthorized(await f.call('/mcp', key, 'POST'));
+  const replacement = await f.client(next);
+  assert.deepEqual(f.requests, before);
+  await assertPreviewGone(f, replacement, previewId);
+  assert.equal((await replacement('mercacount_listas')).structuredContent.lists[0].name, 'alice');
+  assert.equal((await replacement('mercadona_carrito')).structuredContent.lines.length, 0);
+  assert.deepEqual(f.rotations, ['mc-alice-0', 'md-alice-0']);
+});
+
+test('Perfil invalida la propuesta al desvincular sin revocar el acceso', async t => {
+  const f = await fixture(t);
+  const root = '/profiles/12';
+  const key = await bootstrapProfile(f, root);
+  const client = await f.client(key);
+  const previewId = await preparePreview(client);
+  const before = f.requests.slice();
+  await profileReply(await f.call(`${root}/mercadona`, profile, 'DELETE'), {
+    active: true, suffix: key.slice(-6), mercacount: true, mercadona: false,
+  });
+  assert.deepEqual(f.requests, before);
+  await assertPreviewGone(f, client, previewId);
+  assert.equal((await client('mercacount_listas')).structuredContent.lists[0].name, 'alice');
+  assert.equal((await client('mercadona_carrito')).isError, true);
+});
+
+test('Perfil desconecta todo solo por el canal privado y sin llamar a proveedores', async t => {
+  const f = await fixture(t);
+  const root = '/profiles/12';
+  const key = await bootstrapProfile(f, root);
+  const client = await f.client(key);
+  const previewId = await preparePreview(client);
+  const before = f.requests.slice();
+  for (const other of [admin, key]) await assertUnauthorized(await f.call(root, other, 'DELETE'));
+  await profileReply(await f.call(root, profile, 'POST'), { error: 'Operación no admitida.' }, 405);
+  await profileReply(await f.call(root, profile), { ...bothSessions, active: true, suffix: key.slice(-6) });
+  assert.deepEqual(f.requests, before);
+  await profileReply(await f.call(root, profile, 'DELETE'), emptyProfile);
+  await f.restart();
+  await profileReply(await f.call(root, profile), emptyProfile);
+  await assertUnauthorized(await f.call('/mcp', key, 'POST'));
+  await profileReply(await f.call(root, profile, 'DELETE'), emptyProfile);
+  assert.deepEqual(f.requests, before);
+  const next = await bootstrapProfile(f, root, 10);
+  await assertPreviewGone(f, await f.client(next), previewId);
+});
+
+const discovery = '/.well-known/oauth-protected-resource/mcp';
+const issuer = 'https://api.mercacount.app';
+const resource = 'https://www.mercacount.app/mcp';
+const rpc = name => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } });
+function grant(f, user, client, scope = 'lists:read cart:read cart:write') {
+  const token = (user + client).padEnd(64, 'x');
+  f.tokens.set(token, {
+    active: true, sub: user, iss: issuer, aud: [resource], exp: Math.floor(Date.now() / 1000) + 600,
+    token_type: 'Bearer', client_name: client, client_id: client, authorization_id: user + '-' + client, scope,
+  });
+  return token;
+}
+
+test('descubrimiento, validación de introspección, permisos mínimos y desactivación sin perder sesiones', async t => {
+  const flags = { OAUTH_ENABLED: 'true' };
+  const f = await fixture(t, flags);
+  const missing = await f.call('/mcp', '', 'POST', rpc('mercadona_carrito'));
+  assert.equal(missing.status, 401);
+  assert.equal(missing.headers.get('www-authenticate'), 'Bearer resource_metadata="https://www.mercacount.app' + discovery + '", scope="cart:read"');
+  assert.deepEqual(await (await f.call(discovery)).json(), {
+    resource, authorization_servers: [issuer], scopes_supported: ['lists:read', 'cart:read'],
+  });
+  const a = grant(f, '12', 'alpha', 'lists:read');
+  const discoveryResponse = await f.call('/mcp', a, 'POST', { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    { Accept: 'application/json, text/event-stream' });
+  const tools = (await discoveryResponse.json()).result.tools;
+  assert.equal(tools.length, 4);
+  assert.ok(!tools.some(tool => tool.name === 'mercadona_confirmar_exportacion'));
+  assert.deepEqual(tools.find(tool => tool.name === 'mercadona_preparar_exportacion')._meta.securitySchemes,
+    [{ type: 'oauth2', scopes: ['lists:read', 'cart:read'] }]);
+  const data = f.tokens.get(a);
+  for (const invalid of [{ active: false }, { iss: 'other' }, { aud: ['other'] }, { exp: 1 },
+    { token_type: 'refresh_token' }, { sub: '0' }, { client_id: '' }, { authorization_id: '' }, { scope: '*' }]) {
+    f.tokens.set(a, { ...data, ...invalid });
+    assert.equal((await f.call('/mcp', a, 'POST', rpc('mercacount_listas'))).status, 401);
+  }
+  f.tokens.set(a, data);
+  for (const [tool, scope] of [['mercadona_carrito', 'cart:read'], ['mercadona_preparar_exportacion', 'lists:read cart:read'],
+    ['mercadona_confirmar_exportacion', 'lists:read cart:read cart:write']]) {
+    const denied = await f.call('/mcp', a, 'POST', rpc(tool));
+    assert.equal(denied.status, 403);
+    assert.ok(denied.headers.get('www-authenticate').endsWith('error="insufficient_scope", scope="' + scope + '"'));
+  }
+  assert.deepEqual(f.requests, []);
+  const key = await bootstrapProfile(f, '/profiles/12');
+  const client = await f.client(a);
+  assert.ok((await client('mercacount_listas')).structuredContent);
+  f.tokens.set(a, 'offline');
+  assert.equal((await f.call('/mcp', a, 'POST', rpc('mercacount_listas'))).status, 503);
+  const personal = await f.client(key);
+  assert.ok((await personal('mercacount_listas')).structuredContent);
+  const readonly = (await personal('mercadona_preparar_exportacion', { listId: 1 })).structuredContent;
+  assert.equal(readonly.previewId, null);
+  assert.equal(readonly.reviewUrl, undefined);
+  assert.equal((await f.call('/mcp', key, 'POST', rpc('mercadona_confirmar_exportacion'))).status, 403);
+  flags.OAUTH_ENABLED = 'false';
+  await f.restart();
+  assert.equal((await f.call(discovery)).status, 404);
+  assert.equal((await f.call('/mcp', a, 'POST')).status, 401);
+  assert.ok((await (await f.client(key))('mercacount_listas')).structuredContent);
+});
+
+test('dos aplicaciones por perfil, cancelación, retirada individual, aprobación y consumo único', async t => {
+  const f = await fixture(t, { OAUTH_ENABLED: 'true', CART_WRITE_ENABLED: 'true' });
+  for (const [id, name] of [['12', 'alice'], ['34', 'bob']]) {
+    const root = '/profiles/' + id;
+    await linkSession(f, root, 'mercacount', 'mc-' + name + '-0');
+    await linkSession(f, root, 'mercadona', 'md-' + name + '-0');
+    assert.equal((await f.call(root + '/mercacount', profile, 'PUT', { refreshToken: 'bad' }, { 'If-None-Match': '*' })).status, 409);
+    const a = grant(f, id, 'alpha'), b = grant(f, id, 'beta');
+    const one = await f.client(a), two = await f.client(b);
+    for (const client of [one, two]) assert.equal((await client('mercacount_listas')).structuredContent.lists[0].name, name);
+    const preview = (await one('mercadona_preparar_exportacion', { listId: 1 })).structuredContent;
+    assert.ok(preview.reviewUrl.endsWith('/' + preview.previewId));
+    const review = root + '/proposals/';
+    const proposal = await (await f.call(review + preview.previewId, profile)).json();
+    assert.equal(proposal.clientName, 'alpha');
+    assert.deepEqual(proposal.changes, [{ name: 'Arroz', current: 0, add: 2, quantity: 2 }]);
+    const decide = (uuid, approved) => f.call(review + uuid, profile, 'POST', { approved });
+    const confirm = (client, previewId) => client('mercadona_confirmar_exportacion', { previewId, confirmar: true });
+    assert.equal((await decide(preview.previewId, false)).status, 200);
+    assert.ok((await confirm(one, preview.previewId)).isError);
+    const first = await preparePreview(one), second = await preparePreview(two);
+    assert.equal((await decide(second, true)).status, 200);
+    assert.ok((await confirm(one, second)).isError);
+    f.tokens.delete(a);
+    await f.call(root + '/grants/' + id + '-alpha', profile, 'DELETE');
+    assert.equal((await f.call(review + first, profile)).status, 404);
+    assert.equal((await f.call('/mcp', a, 'POST', rpc('mercacount_listas'))).status, 401);
+    const before = f.checks.length;
+    const results = await Promise.all([confirm(two, second), confirm(two, second)]);
+    // Verificar ambas solicitudes y revalidar justo antes del único PUT.
+    assert.deepEqual(f.checks.slice(before), [b, b, b]);
+    assert.equal(results.filter(r => !r.isError).length, 1);
+    assert.equal(f.writes.filter(w => w.user === name).length, 1);
+  }
+});
+
+test('la alarma elimina propuestas caducadas y conserva las vigentes de otros clientes', async () => {
+  const now = Date.now();
+  const data = new Map([['proposal:alpha:1', { expires: now - 1 }], ['proposal:beta:2', { expires: now + 60000 }]]);
+  let alarm;
+  await expire({
+    list: () => data, delete: key => data.delete(key), setAlarm: time => { alarm = time; },
+  }, data);
+  assert.deepEqual([...data.keys()], ['proposal:beta:2']);
+  assert.equal(alarm, now + 60000);
+});
+
+test('sustituir la sesión de tienda invalida una propuesta aprobada', async t => {
+  const f = await fixture(t);
+  const root = '/profiles/12';
+  const client = await f.client(await bootstrapProfile(f, root));
+  const previewId = await preparePreview(client);
+  const path = root + '/proposals/' + previewId;
+  assert.equal((await f.call(path, profile, 'POST', { approved: true })).status, 200);
+  assert.equal((await linkSession(f, root, 'mercadona', 'md-alice-10')).status, 200);
+  assert.equal((await f.call(path, profile)).status, 404);
+  await assertPreviewGone(f, client, previewId);
 });
