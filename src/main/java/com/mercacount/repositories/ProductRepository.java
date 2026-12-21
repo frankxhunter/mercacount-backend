@@ -1,5 +1,6 @@
 package com.mercacount.repositories;
 
+import com.mercacount.dto.CatalogDtos.SearchResult;
 import com.mercacount.models.Product;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -17,15 +18,29 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 
     List<Product> findByWarehouseIdAndExternalIdIn(Long warehouseId, Collection<String> externalIds);
 
-    Page<Product> findByWarehouseIdAndActiveTrue(Long warehouseId, Pageable pageable);
-
     @Query(value = """
-            SELECT p.*
+            SELECT p.id, p.external_id, p.name, p.packaging, p.category, p.unit_price_cents,
+                   p.reference_price_cents, p.reference_format, p.image_url,
+                   CASE WHEN history.product_id IS NULL THEN FALSE ELSE TRUE END AS favorite
             FROM products p
+            LEFT JOIN (
+                SELECT i.product_id
+                FROM items i
+                JOIN list_members m ON m.list_id = i.list_id AND m.user_id = :userId
+                WHERE i.added_by = :userId
+                UNION
+                SELECT l.product_id
+                FROM orders o
+                JOIN list_members m ON m.list_id = o.list_id AND m.user_id = :userId
+                JOIN order_lines l ON l.order_id = o.id
+                JOIN order_line_participants a ON a.order_line_id = l.id AND a.user_id = :userId
+            ) history ON history.product_id = p.id
             WHERE p.warehouse_id = :warehouseId
               AND p.active = TRUE
               AND p.search_name LIKE '%' || :q || '%'
-            ORDER BY LEAST(100, ROUND(
+            ORDER BY favorite DESC,
+                     CASE WHEN :q = '' THEN p.name END,
+                     LEAST(100, ROUND(
                         100.0 * CHAR_LENGTH(:q) / NULLIF(CHAR_LENGTH(p.search_name), 0)
                         + CASE
                             WHEN p.search_name = :q THEN 120
@@ -37,7 +52,7 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
                           END
                     )) DESC,
                      CHAR_LENGTH(p.search_name) ASC,
-                     p.search_name ASC
+                     p.search_name ASC, p.id ASC
             """, countQuery = """
             SELECT COUNT(*)
             FROM products p
@@ -45,7 +60,8 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
               AND p.active = TRUE
               AND p.search_name LIKE '%' || :q || '%'
             """, nativeQuery = true)
-    Page<Product> searchRanked(@Param("warehouseId") Long warehouseId, @Param("q") String q, Pageable pageable);
+    Page<SearchResult> searchRanked(@Param("warehouseId") Long warehouseId, @Param("userId") long userId,
+                                    @Param("q") String q, Pageable pageable);
 
     Optional<Product> findByIdAndWarehouseId(Long id, Long warehouseId);
 

@@ -1,8 +1,9 @@
 package com.mercacount.repositories;
 
 import com.mercacount.catalog.ProductData;
-import com.mercacount.models.Product;
-import com.mercacount.models.Warehouse;
+import com.mercacount.dto.CatalogDtos.SearchResult;
+import com.mercacount.models.*;
+import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
@@ -15,7 +16,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -40,19 +41,85 @@ class ProductRepositorySearchTest {
         em.flush();
         em.clear();
 
-        Page<Product> first = products.searchRanked(warehouse.getId(), "leche", PageRequest.of(0, 2));
-        Page<Product> second = products.searchRanked(warehouse.getId(), "leche", PageRequest.of(1, 2));
+        Page<SearchResult> first = products.searchRanked(warehouse.getId(), 1L, "leche", PageRequest.of(0, 2));
+        Page<SearchResult> second = products.searchRanked(warehouse.getId(), 1L, "leche", PageRequest.of(1, 2));
 
         assertEquals(4, first.getTotalElements());
         assertEquals(List.of("leche", "leche desnatada"),
-                first.getContent().stream().map(Product::getSearchName).toList());
+                first.getContent().stream().map(r -> r.name().toLowerCase()).toList());
         assertEquals(List.of("pan de leche", "bebida de leche"),
-                second.getContent().stream().map(Product::getSearchName).toList());
+                second.getContent().stream().map(r -> r.name().toLowerCase()).toList());
     }
 
-    private void save(Warehouse warehouse, String name) {
+    @Test
+    void personalHistoryPrecedesExactMatchesBeforePagination() {
+        Warehouse warehouse = em.persist(new Warehouse("test", "milk"));
+        save(warehouse, "Leche");
+        Product skim = save(warehouse, "Leche desnatada");
+        Product whole = save(warehouse, "Leche entera");
+        User buyer = memberUser();
+        User other = memberUser();
+        ShoppingList list = new ShoppingList();
+        list.setName("Casa");
+        list.setCreatedBy(buyer);
+        list.setCreatedAt(Instant.now());
+        em.persist(list);
+        for (User user : List.of(buyer, other)) {
+            ListMember member = new ListMember();
+            member.setUser(user);
+            member.setList(list);
+            member.setJoinedAt(Instant.now());
+            em.persist(member);
+        }
+
+        ShoppingOrder order = new ShoppingOrder();
+        order.setListId(list.getId());
+        order.setPaidBy(other.getId());
+        order.setCreatedAt(Instant.now());
+        order.setPurchaseDate(LocalDate.now());
+        OrderLine line = new OrderLine();
+        line.setProductId(skim.getId());
+        line.setName(skim.getName());
+        line.setQuantity(1);
+        line.getParticipantIds().add(buyer.getId());
+        order.addLine(line);
+        em.persist(order);
+
+        Item item = new Item();
+        item.setListId(list.getId());
+        item.setAddedBy(other.getId());
+        item.setProduct(whole);
+        item.setQuantity(1);
+        item.setKind(Item.KIND_ONCE);
+        item.setState(Item.STATE_ACTIVE);
+        item.setCreatedAt(Instant.now());
+        em.persist(item);
+        em.flush();
+
+        var first = products.searchRanked(warehouse.getId(), buyer.getId(), "leche", PageRequest.of(0, 1));
+        assertEquals(3, first.getTotalElements());
+        assertEquals(skim.getId(), first.getContent().get(0).id());
+        assertTrue(first.getContent().get(0).favorite());
+        var rest = products.searchRanked(warehouse.getId(), buyer.getId(), "leche", PageRequest.of(1, 1));
+        assertEquals("Leche", rest.getContent().get(0).name());
+        assertFalse(rest.getContent().get(0).favorite());
+
+        var shared = products.searchRanked(warehouse.getId(), other.getId(), "leche", PageRequest.of(0, 3));
+        assertEquals(whole.getId(), shared.getContent().get(0).id());
+        assertEquals(List.of(true, false, false), shared.stream().map(SearchResult::favorite).toList());
+    }
+
+    private User memberUser() {
+        User user = new User();
+        user.setRole(Roles.USER);
+        user.setEmail(UUID.randomUUID() + "@example.com");
+        user.setPassword("test");
+        return em.persist(user);
+    }
+
+    private Product save(Warehouse warehouse, String name) {
         Product product = new Product(warehouse, UUID.randomUUID().toString().substring(0, 20));
         product.apply(new ProductData(product.getExternalId(), name, null, null, 100, null, null, null), Instant.now());
-        em.persist(product);
+        return em.persist(product);
     }
 }
