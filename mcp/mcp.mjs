@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { message } from './clients.mjs';
 import { describeCart, transfer } from './transfer.mjs';
 
-export function createServer({ source, shop, previews }, { oauthScopes, advertiseWrite = true } = {}) {
+export function createServer({ source, shop, previews }, { oauthScopes, advertiseWrite = true, approvalTool, approvalError } = {}) {
   const server = new McpServer({ name: 'mercacount', version: '1.0.0' });
   const exporter = transfer(source, shop, Date.now, previews);
   const review = previews?.remote
@@ -20,7 +20,12 @@ export function createServer({ source, shop, previews }, { oauthScopes, advertis
       annotations: { readOnlyHint, destructiveHint: !readOnlyHint, openWorldHint: true },
     }, async input => {
       try {
+        if (approvalError && name === approvalTool) return approvalError;
         const data = await run(input);
+        if (approvalError && name === 'mercadona_preparar_exportacion' && data.changes.length) {
+          data.missingScope = 'cart:write';
+          data.nextStep = 'Si el usuario quiere exportar, llama a ' + approvalTool + ' con el mismo listId para solicitar autorización.';
+        }
         return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data };
       } catch (error) {
         return { isError: true, content: [{ type: 'text', text: message(error) }] };
@@ -37,6 +42,11 @@ export function createServer({ source, shop, previews }, { oauthScopes, advertis
   tool('mercadona_preparar_exportacion',
     'Calcula lo que falta para cubrir la lista sin reducir cantidades ni borrar productos. Muestra al usuario cambios y omisiones, y pide confirmación antes de exportar. La última vista previa dura cinco minutos.' + review,
     listInput, ({ listId }) => exporter.preview(listId));
+  if (approvalTool) {
+    tool(approvalTool,
+      'Para exportar una lista solicita los permisos necesarios, prepara una propuesta nueva y muestra reviewUrl al usuario. Sustituye la propuesta anterior. No modifica el carrito.',
+      listInput, ({ listId }) => exporter.preview(listId), false);
+  }
   tool('mercadona_confirmar_exportacion',
     'Solo con aprobación explícita del usuario tras ver los cambios y omisiones. Actualiza el carrito una vez y comprueba el resultado. No tramita pedidos ni paga.',
     { previewId: z.uuid(), confirmar: z.literal(true) },

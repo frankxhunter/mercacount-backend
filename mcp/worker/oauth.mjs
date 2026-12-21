@@ -6,11 +6,13 @@ export const metadataPath = '/.well-known/oauth-protected-resource/mcp';
 const lists = ['lists:read'];
 const read = [...lists, 'cart:read'];
 const write = [...read, 'cart:write'];
+export const approvalTool = 'mercadona_solicitar_aprobacion';
 const permissions = new Map([
   ['mercacount_listas', lists],
   ['mercacount_articulos', lists],
   ['mercadona_carrito', ['cart:read']],
   ['mercadona_preparar_exportacion', read],
+  [approvalTool, write],
   ['mercadona_confirmar_exportacion', write],
 ]);
 
@@ -31,6 +33,16 @@ export function challenge(env, status = 401, scopes = lists) {
   if (status === 403) params.push('error="insufficient_scope"');
   if (params.length) params.push('scope="' + scopes.join(' ') + '"');
   return new Response(null, { status, headers: { 'WWW-Authenticate': 'Bearer' + (params.length ? ' ' + params.join(', ') : '') } });
+}
+
+// ChatGPT necesita el desafío dentro del resultado de la herramienta para volver a autorizar.
+export function approvalChallenge(env) {
+  const header = challenge(env, 403, write).headers.get('WWW-Authenticate');
+  return {
+    isError: true,
+    content: [{ type: 'text', text: 'Autoriza «Solicitar cambios en el carrito» y ambas lecturas en MercaCount. Después repite la solicitud.' }],
+    _meta: { 'mcp/www_authenticate': [header + ', error_description="Authorize cart changes in MercaCount"'] },
+  };
 }
 
 export function permits(auth, scopes) {

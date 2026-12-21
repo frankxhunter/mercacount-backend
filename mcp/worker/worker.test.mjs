@@ -543,3 +543,31 @@ test('sustituir la sesión de tienda invalida una propuesta aprobada', async t =
   assert.equal((await f.call(path, profile)).status, 404);
   await assertPreviewGone(f, client, previewId);
 });
+
+test('ChatGPT puede solicitar escritura desde una vista previa de solo lectura sin aplicar cambios', async t => {
+  const f = await fixture(t, { OAUTH_ENABLED: 'true', CART_WRITE_ENABLED: 'true' });
+  await bootstrapProfile(f, '/profiles/12');
+  const token = grant(f, '12', 'chat', 'lists:read cart:read');
+  const tool = 'mercadona_solicitar_aprobacion';
+  const response = await f.call('/mcp', token, 'POST', { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    { Accept: 'application/json, text/event-stream' });
+  const descriptor = (await response.json()).result.tools.find(t => t.name === tool);
+  assert.deepEqual(descriptor.securitySchemes, [{ type: 'oauth2', scopes: ['lists:read', 'cart:read', 'cart:write'] }]);
+  assert.deepEqual(descriptor._meta.securitySchemes, descriptor.securitySchemes);
+  const call = await f.client(token);
+  const preview = (await call('mercadona_preparar_exportacion', { listId: 1 })).structuredContent;
+  assert.equal(preview.previewId, null);
+  assert.equal(preview.missingScope, 'cart:write');
+  assert.ok(preview.nextStep.includes(tool));
+  const before = f.requests.length;
+  const denied = await call(tool, { listId: 1 });
+  assert.equal(denied.isError, true);
+  assert.match(denied._meta['mcp/www_authenticate'][0], /error="insufficient_scope".*scope="lists:read cart:read cart:write".*error_description=/);
+  assert.equal(f.requests.length, before);
+  assert.equal((await f.call('/mcp', token, 'POST', rpc('mercadona_confirmar_exportacion'))).status, 403);
+  const authorized = await f.client(grant(f, '12', 'chat2'));
+  const proposal = (await authorized(tool, { listId: 1 })).structuredContent;
+  assert.ok(proposal.reviewUrl.endsWith('/' + proposal.previewId));
+  assert.ok((await authorized('mercadona_confirmar_exportacion', { previewId: proposal.previewId, confirmar: true })).isError);
+  assert.equal(f.writes.length, 0);
+});
