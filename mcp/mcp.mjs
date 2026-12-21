@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { message } from './clients.mjs';
 import { describeCart, transfer } from './transfer.mjs';
 
-export function createServer({ source, shop, previews }, { oauthScopes, advertiseWrite = true, approvalTool, approvalError } = {}) {
+export function createServer({ source, shop, previews }, { oauthScopes, advertiseWrite = true, approvalTool, approvalError, listChanges, listError } = {}) {
   const server = new McpServer({ name: 'mercacount', version: '1.0.0' });
   const exporter = transfer(source, shop, Date.now, previews);
   const review = previews?.remote
@@ -12,7 +12,7 @@ export function createServer({ source, shop, previews }, { oauthScopes, advertis
   const listInput = { listId: z.int().positive().describe('ID devuelto por mercacount_listas') };
 
   function tool(name, description, inputSchema, run, readOnlyHint = true) {
-    if (!readOnlyHint && !advertiseWrite) return;
+    if (!readOnlyHint && !advertiseWrite && !name.startsWith('mercacount_')) return;
     const scopes = oauthScopes?.(name);
     server.registerTool(name, {
       ...(scopes && { _meta: { securitySchemes: [{ type: 'oauth2', scopes }] } }),
@@ -20,6 +20,7 @@ export function createServer({ source, shop, previews }, { oauthScopes, advertis
       annotations: { readOnlyHint, destructiveHint: !readOnlyHint, openWorldHint: true },
     }, async input => {
       try {
+        if (listError && scopes?.includes('lists:write')) return listError;
         if (approvalError && name === approvalTool) return approvalError;
         const data = await run(input);
         if (approvalError && name === 'mercadona_preparar_exportacion' && data.changes.length) {
@@ -35,8 +36,37 @@ export function createServer({ source, shop, previews }, { oauthScopes, advertis
 
   tool('mercacount_listas', 'Enumera las listas de compra de la cuenta de MercaCount.', {},
     async () => ({ lists: await source.lists() }));
-  tool('mercacount_articulos', 'Extrae artículos activos con cantidades e identificadores de Mercadona. MercaCount reactiva los recurrentes vencidos al leer.', listInput,
-    async ({ listId }) => ({ listId, items: await source.items(listId) }));
+  tool('mercacount_articulos', 'Lee activos y opcionalmente programados. Se reactivan los recurrentes vencidos. Usa itemId para editar y productId para añadir. externalId es de la tienda.',
+    { ...listInput, includeScheduled: z.boolean().optional() },
+    async ({ listId, includeScheduled }) => ({ listId, items: await source.items(listId, includeScheduled ?? false) }));
+  const query = z.string().trim().min(1).max(100);
+  tool('mercacount_buscar_productos',
+    'Busca en el catálogo local por código postal. Reutiliza consultas repetidas. Pregunta por formatos ambiguos y restricciones. Nunca deduzcas el contenido del precio.',
+    { q: z.union([query, z.array(query).min(1).max(5)]).describe('Producto o grupo de hasta cinco consultas'), page: z.int().min(0).max(1000).default(0), size: z.int().min(1).max(20).default(10) },
+    async ({ q, page, size }) => {
+      if (typeof q === 'string') return source.search(q, page, size);
+      const results = [];
+      for (const term of new Set(q.map(t => t.toLowerCase()))) {
+        results.push({ q: term, ...await source.search(term, page, size) });
+      }
+      return { results };
+    });
+  if (listChanges) {
+    const id = z.int().positive();
+    tool('mercacount_preparar_cambios',
+      'Solo si se pide editar. Elige lista por ID, pregunta por homónimos. Para recetas ajusta raciones, agrupa antes de redondear a envases, convierte solo unidades equivalentes y usa ensure. Pregunta en bloque por tamaños desconocidos, restricciones y dudas antes de preparar. Omite solo con permiso o si ya lo tienen en casa. Muestra cambios, cubiertos y omisiones, comparte reviewUrl para aplicar en MercaCount. Vuelve a leer antes de exportar por separado.',
+      { ...listInput, operationId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).describe('Identificador único, repetir solo para reintentos idénticos'),
+        changes: z.array(z.strictObject({
+          op: z.enum(['add', 'ensure', 'set', 'remove']).describe('add suma, ensure cubre un mínimo, set fija y remove elimina'),
+          productId: id.optional().describe('Solo add y ensure'), itemId: id.optional().describe('Solo set y remove'),
+          quantity: id.optional().describe('Envases enteros, obligatorio excepto en remove'),
+          recipeAmount: z.string().max(100).optional().describe('Cantidad de la receta, por ejemplo 600 g'),
+          separate: z.boolean().optional().describe('Solo con permiso para separar una compra puntual de una recurrente'),
+        })).min(1).max(50), skipped: z.array(z.string().trim().min(1).max(160)).max(50).optional() },
+      input => listChanges(input), false);
+    tool('mercacount_estado_cambios', 'Consulta el resultado de una propuesta propia sin aplicarla.',
+      { proposalId: z.uuid() }, input => listChanges(input));
+  }
   tool('mercadona_carrito', 'Consulta el carrito de Mercadona sin cambiarlo.', {},
     async () => describeCart(await shop.cart()));
   tool('mercadona_preparar_exportacion',

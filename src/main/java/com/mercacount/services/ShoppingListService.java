@@ -11,6 +11,7 @@ import com.mercacount.repositories.ShoppingListRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.List;
@@ -50,6 +51,9 @@ public class ShoppingListService {
     /** Devuelve la lista solo si el usuario es miembro; si no, 404 para no revelar que existe. */
     @Transactional(readOnly = true)
     public ShoppingList requireMembership(Long listId, User user) {
+        // Los escritores (incluido el cierre y la reactivación) comparten el bloqueo de la lista.
+        if (TransactionSynchronizationManager.isActualTransactionActive() && !TransactionSynchronizationManager.isCurrentTransactionReadOnly())
+            lists.lockList(listId);
         ShoppingList list = lists.findById(listId).orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND));
         if (!members.existsByListIdAndUserId(listId, user.getId())) {
             throw new ResourceNotFoundException(NOT_FOUND);
@@ -115,6 +119,7 @@ public class ShoppingListService {
     /** Salir de la lista. Si era el último miembro se borra la lista; si era el creador, pasa al miembro más antiguo. */
     @Transactional
     public void leave(Long listId, User user) {
+        lists.lockList(listId);
         ListMember me = members.findByListIdAndUserId(listId, user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND));
         ShoppingList list = me.getList();

@@ -41,6 +41,7 @@ public class McpOAuthConfig {
     boolean confidential, cimd;
     final Set<String> methods = new LinkedHashSet<>();
     @Value("${MCP_CART_WRITE_ENABLED:false}") boolean write;
+    @Value("${MCP_LIST_WRITE_ENABLED:false}") boolean listWrite;
 
     @Bean RegisteredClientRepository registeredClientRepository(JdbcTemplate db,
             @Value("${MCP_OAUTH_ENABLED:false}") boolean enabled,
@@ -73,6 +74,7 @@ public class McpOAuthConfig {
                             .refreshTokenTimeToLive(Duration.ofDays(30)).reuseRefreshTokens(false).build())
                     .scope("lists:read").scope("cart:read");
             if (write) builder.scope("cart:write");
+            if (listWrite) builder.scope("lists:write");
             if (c.secret != null) {
                 if (c.secret.length() < 16 || c.secret.equals(secret)) throw new IllegalArgumentException("Invalid client secret");
                 builder.clientSecret(encode(c.secret)).clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
@@ -126,7 +128,7 @@ public class McpOAuthConfig {
                                 providers.replaceAll(p -> atomic(p, tx))))
                         .tokenIntrospectionEndpoint(endpoint -> endpoint.authenticationProviders(providers -> {
                             providers.clear();
-                            providers.add(new Introspect(store, clients, write));
+                            providers.add(new Introspect(store, clients, write, listWrite));
                         }))).build();
     }
 
@@ -153,7 +155,7 @@ public class McpOAuthConfig {
     }
 
     private record Introspect(McpAuthorizationStore store, RegisteredClientRepository clients,
-                              boolean write) implements AuthenticationProvider {
+                              boolean write, boolean listWrite) implements AuthenticationProvider {
         public boolean supports(Class<?> type) { return OAuth2TokenIntrospectionAuthenticationToken.class.isAssignableFrom(type); }
         public Authentication authenticate(Authentication auth) {
             var request = (OAuth2TokenIntrospectionAuthenticationToken) auth;
@@ -169,7 +171,8 @@ public class McpOAuthConfig {
                         .tokenType("Bearer").expiresAt(token.getExpiresAt()).issuedAt(token.getIssuedAt())
                         .clientId(client.getClientId()).claim("client_name", client.getClientName())
                         .claim("authorization_id", grant.getId());
-                token.getScopes().stream().filter(scope -> write || !scope.equals("cart:write")).forEach(claims::scope);
+                token.getScopes().stream().filter(scope -> write || !scope.equals("cart:write"))
+                        .filter(scope -> listWrite || !scope.equals("lists:write")).forEach(claims::scope);
             }
             return new OAuth2TokenIntrospectionAuthenticationToken(request.getToken(), caller, claims.build());
         }

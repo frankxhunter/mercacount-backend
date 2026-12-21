@@ -62,7 +62,8 @@ Prueba a pedir «Enséñame mis listas de MercaCount y prepara la de Casa en Mer
 | Herramienta | Función |
 | --- | --- |
 | `mercacount_listas` | Devuelve identificadores y nombres. |
-| `mercacount_articulos` | Con `listId`, extrae artículos activos. El backend reactiva los recurrentes vencidos al leer. |
+| `mercacount_articulos` | Con `listId`, extrae artículos activos. Con `includeScheduled: true`, incluye programados. El backend reactiva los recurrentes vencidos al leer. |
+| `mercacount_buscar_productos` | Busca por `q` en la zona del perfil. Página desde cero, de 1 a 20 resultados. Usa `productId` para la lista y reserva `externalId` para la tienda. |
 | `mercadona_carrito` | Muestra las referencias y cantidades actuales. |
 | `mercadona_preparar_exportacion` | Con `listId`, devuelve cambios, omisiones, cantidades cubiertas y `previewId`. |
 | `mercadona_confirmar_exportacion` | Requiere el último `previewId` y `confirmar: true` en la misma sesión. Actualiza el carrito y lo vuelve a leer. |

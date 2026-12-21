@@ -449,7 +449,7 @@ test('descubrimiento, validación de introspección, permisos mínimos y desacti
   const discoveryResponse = await f.call('/mcp', a, 'POST', { jsonrpc: '2.0', id: 1, method: 'tools/list' },
     { Accept: 'application/json, text/event-stream' });
   const tools = (await discoveryResponse.json()).result.tools;
-  assert.equal(tools.length, 4);
+  assert.equal(tools.length, 5);
   assert.ok(!tools.some(tool => tool.name === 'mercadona_confirmar_exportacion'));
   assert.deepEqual(tools.find(tool => tool.name === 'mercadona_preparar_exportacion')._meta.securitySchemes,
     [{ type: 'oauth2', scopes: ['lists:read', 'cart:read'] }]);
@@ -570,4 +570,28 @@ test('ChatGPT puede solicitar escritura desde una vista previa de solo lectura s
   assert.ok(proposal.reviewUrl.endsWith('/' + proposal.previewId));
   assert.ok((await authorized('mercadona_confirmar_exportacion', { previewId: proposal.previewId, confirmar: true })).isError);
   assert.equal(f.writes.length, 0);
+});
+
+test('la edición de listas requiere OAuth independiente y ofrece ampliar el permiso', async t => {
+  const f = await fixture(t, { OAUTH_ENABLED: 'true', LIST_WRITE_ENABLED: 'true' });
+  const key = await bootstrapProfile(f, '/profiles/12');
+  const read = grant(f, '12', 'read');
+  const name = 'mercacount_preparar_cambios';
+  const input = { listId: 1, operationId: 'recipe', changes: [{ op: 'ensure', productId: 1, quantity: 2 }] };
+  const call = await f.client(read);
+  const challenge = await call(name, input);
+  assert.equal(challenge.isError, true);
+  assert.match(challenge._meta['mcp/www_authenticate'][0], /scope="lists:read lists:write"/);
+  assert.equal((await f.call('/mcp', key, 'POST', rpc(name))).status, 403);
+  const result = await f.call('/mcp', read, 'POST', { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    { Accept: 'application/json, text/event-stream' });
+  const tools = (await result.json()).result.tools;
+  for (const n of [name, 'mercacount_estado_cambios']) {
+    const tool = tools.find(t => t.name === n);
+    assert.deepEqual(tool.securitySchemes, [{ type: 'oauth2', scopes: ['lists:read', 'lists:write'] }]);
+    assert.deepEqual(tool.securitySchemes, tool._meta.securitySchemes);
+  }
+  assert.ok(!tools.some(t => t.name === 'mercadona_confirmar_exportacion'));
+  assert.equal((await (await f.call('/profiles/12/list-write', profile)).json()).enabled, true);
+  assert.deepEqual(f.writes, []);
 });

@@ -34,14 +34,14 @@ async function main() {
         ADMIN_KEY: 'a'.repeat(64),
         ENCRYPTION_KEY: 'b'.repeat(64),
         PROFILE_KEY: env.MCP_PROFILE_KEY,
-        OAUTH_ENABLED: 'true',
+        OAUTH_ENABLED: 'true', LIST_WRITE_ENABLED: 'true',
         MCP_INTROSPECTION_SECRET: env.MCP_INTROSPECTION_SECRET,
       },
       durableObjects: { ACCOUNTS: { className: 'Account', useSQLite: true } },
       outboundService: async (r) => {
         const url = new URL(r.url);
         assert.equal(url.hostname, 'api.mercacount.app');
-        const res = await fetch(api + url.pathname, {
+        const res = await fetch(api + url.pathname + url.search, {
           method: r.method,
           headers: Object.fromEntries(r.headers),
           body: r.method === 'POST' ? await r.text() : undefined,
@@ -92,7 +92,7 @@ async function main() {
         response_type: 'code',
         client_id: c.id,
         redirect_uri: c.redirectUri,
-        scope: 'lists:read',
+        scope: 'lists:read lists:write',
         state: 'test+&%',
         resource,
         code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
@@ -104,7 +104,7 @@ async function main() {
       const h = { ...headers, cookie, Origin: web };
       await req(path, { headers: h });
       const { redirectUrl } = await (
-        await req(path, post({ approved: true, scopes: ['lists:read'] }, h))
+        await req(path, post({ approved: true, scopes: ['lists:read', 'lists:write'] }, h))
       ).json();
       const cb = new URL(redirectUrl);
       assert.equal(cb.origin + cb.pathname, c.redirectUri);
@@ -129,11 +129,11 @@ async function main() {
     assert.equal(profile.mercacount, true);
     assert.equal(profile.applications.length, 2);
     const key = (await (await req('/api/me/mcp/key', post({}, headers))).json()).apiKey;
-    async function rpc(token, expected = 200, name = 'mercacount_listas') {
+    async function rpc(token, expected = 200, name = 'mercacount_listas', args = {}, error = false) {
       const r = await mf.dispatchFetch(
         resource,
         post(
-          { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } },
+          { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
           { Authorization: 'Bearer ' + token, Accept: 'application/json, text/event-stream' },
         ),
       );
@@ -141,18 +141,65 @@ async function main() {
       assert.equal(r.status, expected);
       if (expected === 200) {
         const body = await r.json();
-        assert(body.result && !body.result.isError);
+        assert.equal(!!body.result?.isError, error, body.result?.isError ? body.result.content[0].text : name);
+        return body.result.structuredContent;
       }
     }
     await rpc(tokens[0]);
     await rpc(tokens[1]);
     await rpc(key);
     await rpc(tokens[0], 403, 'mercadona_carrito');
+    const prepare = (args, error) => rpc(tokens[0], 200, 'mercacount_preparar_cambios', args, error);
+    const lookup = (proposalId, index = 0, error = false) =>
+      rpc(tokens[index], 200, 'mercacount_estado_cambios', { proposalId }, error);
+    const catalog = await rpc(tokens[0], 200, 'mercacount_buscar_productos', { q: 'tomate' });
+    assert.equal(catalog.items[0].productId, 2);
+    const recipe = { listId: 1, operationId: 'recipe', skipped: ['Aceite en casa'], changes: [
+      { op: 'ensure', productId: 1, quantity: 1, recipeAmount: '750 ml' },
+      { op: 'ensure', productId: 2, quantity: 2, recipeAmount: '600 g' },
+      { op: 'ensure', productId: 3, quantity: 1, recipeAmount: '12 placas' },
+    ] };
+    const plan = await prepare(recipe);
+    assert.equal(plan.covered.length, 1);
+    assert.equal(plan.additionalCents, 270);
+    assert.equal(plan.changes.length, 2);
+    assert.equal((await prepare(recipe)).proposalId, plan.proposalId);
+    await prepare({ ...recipe, skipped: [] }, true);
+    await lookup(plan.proposalId, 1, true);
+    const path = '/api/me/mcp/list-proposals/' + plan.proposalId;
+    const second = await (await req('/api/auth/login', post({ email: 'other@example.test', password: 'Testing-1abc' }))).json();
+    assert.equal((await fetch(api + path, { headers: { Authorization: 'Bearer ' + second.token } })).status, 404);
+    const decide = async (id, approved = true) => (await req('/api/me/mcp/list-proposals/' + id, post({ approved }, headers))).json();
+    const results = await Promise.all([decide(plan.proposalId), decide(plan.proposalId)]);
+    assert(results.every(p => p.status === 'applied'));
+    assert.equal((await lookup(plan.proposalId)).status, 'applied');
+    assert.equal((await prepare({ ...recipe, operationId: 'again' })).status, 'covered');
+    const readItems = async () => (await rpc(tokens[0], 200, 'mercacount_articulos', { listId: 1 })).items;
+    const lines = await readItems();
+    assert.equal(lines.length, 3);
+    const pasta = lines.find(i => i.productId === 3);
+    const change = { listId: 1, operationId: 'edit', changes: [
+      { op: 'set', itemId: 2, quantity: 3 }, { op: 'remove', itemId: pasta.itemId },
+    ] };
+    const edit = await prepare(change);
+    const stale = await prepare({ ...change, operationId: 'stale' });
+    assert.equal((await decide(edit.proposalId)).status, 'applied');
+    assert.equal((await decide(stale.proposalId)).status, 'conflict');
+    assert.equal((await readItems()).length, 2);
+    const add = { listId: 1, operationId: 'sum', changes: [{ op: 'add', productId: 1, quantity: 2 }] };
+    assert.equal((await decide((await prepare(add)).proposalId, false)).status, 'cancelled');
+    const pending = await prepare({ ...add, operationId: 'pending' });
     const first = profile.applications.find((a) => a.clientName === 'ChatGPT');
     await req('/api/me/mcp/applications/' + first.id, { method: 'DELETE', headers });
+    assert.equal((await fetch(api + '/api/me/mcp/list-proposals/' + pending.proposalId, post({ approved: true }, headers))).status, 404);
     await rpc(tokens[0], 401);
     await rpc(tokens[1]);
     await rpc(key);
+    const remaining = await rpc(tokens[1], 200, 'mercacount_preparar_cambios', add);
+    await req('/api/lists/1/leave', post({}, headers));
+    assert.equal((await fetch(api + '/api/me/mcp/list-proposals/' + remaining.proposalId, post({ approved: true }, headers))).status, 404);
+    const afterLeave = await (await req('/api/lists/1/items', { headers: { Authorization: 'Bearer ' + second.token } })).json();
+    assert.equal(afterLeave.find(i => i.product.id === 1).quantity, 1);
     console.log('OAuth MCP verificado con dos clientes simulados y clave personal.');
   } finally {
     bridge.close();

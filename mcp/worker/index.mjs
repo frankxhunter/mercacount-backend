@@ -3,14 +3,14 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { createServer } from '../mcp.mjs';
 import { UserError } from '../clients.mjs';
 import { accounts, link } from './accounts.mjs';
-import { approvalChallenge, approvalTool, challenge, enabled, introspect, metadata, metadataPath, permits, required, scopesForTool, writable } from './oauth.mjs';
+import { approvalChallenge, approvalTool, challenge, enabled, introspect, listWritable, metadata, metadataPath, permits, required, scopesForTool, writable } from './oauth.mjs';
 import { clear, expire, proposals, review } from './proposals.mjs';
 import { vault } from './vault.mjs';
 
 const hex = /^[a-f0-9]{64}$/;
 const personal = /^mc_[a-f0-9]{64}$/;
 const profileKey = /^mc_([a-f0-9]{64})_[a-f0-9]{64}$/;
-const profileRoute = /^\/profiles\/([1-9]\d{0,18})(\/(?:key|mercacount|mercadona|grants\/[\w-]{1,128}|proposals\/[0-9a-f-]{36}))?$/;
+const profileRoute = /^\/profiles\/([1-9]\d{0,18})(\/(?:key|mercacount|mercadona|list-write|grants\/[\w-]{1,128}|proposals\/[0-9a-f-]{36}))?$/;
 const providerPath = /^\/account\/(mercacount|mercadona)$/;
 const json = (body, status = 200) => Response.json(body, { status });
 const failure = (status, error) => json({ error }, status);
@@ -157,6 +157,8 @@ export class Account {
       mercadona: !!await storage.get('mercadona'),
     });
     const method = request.method;
+    if (path === '/profile/list-write' && method === 'GET')
+      return json({ enabled: listWritable(this.env) && !!await storage.get('mercacount') });
     if (path.startsWith('/profile/grants/') && method === 'DELETE') {
       await clear(storage, 'oauth-' + path.split('/').at(-1));
       return json({ ok: true });
@@ -239,8 +241,12 @@ export class Account {
     const scopes = required(parsedBody);
     const requestApproval = parsedBody.method === 'tools/call' && parsedBody.params?.name === approvalTool;
     const needsConsent = auth && writable(this.env) && !permits(auth, scopesForTool(approvalTool));
-    // Solo la solicitud de aprobación puede responder con el diálogo OAuth sin ejecutar la operación.
-    const prompt = requestApproval && needsConsent;
+    // Solicitar permisos dentro de la herramienta sin ejecutar la operación.
+    const offerLists = !!auth && listWritable(this.env);
+    const listCall = scopes?.includes('lists:write');
+    if (listCall && !offerLists) return challenge(this.env, 403, scopes);
+    const listConsent = listCall && !permits(auth, scopes);
+    const prompt = (requestApproval && needsConsent) || listConsent;
     if (!prompt && auth && !permits(auth, scopes)) return challenge(this.env, 403, scopes);
     // Las claves de terminal no tienen propietario web que pueda aprobar.
     const canWrite = writable(this.env) && !!(digest || auth) && (!auth || auth.scopes.includes('cart:write'));
@@ -255,6 +261,14 @@ export class Account {
     const services = await accounts(store, fetch.bind(globalThis));
     services.previews = proposals(storage, store, origin, auth?.label ?? 'Clave personal', canWrite, verify);
     const server = createServer(services, {
+      listChanges: offerLists ? async input => {
+        if (!await storage.get('mercacount')) throw new UserError('Vincula MercaCount en tu perfil.');
+        return listRequest(this.env, request.headers.get('X-Access'), input);
+      } : undefined,
+      listError: listConsent ? {
+        isError: true, content: [{ type: 'text', text: 'Autoriza la lectura y edición de listas en MercaCount y repite la solicitud.' }],
+        _meta: { 'mcp/www_authenticate': [challenge(this.env, 403, scopes).headers.get('WWW-Authenticate')] },
+      } : undefined,
       approvalTool: writable(this.env) && auth ? approvalTool : undefined,
       approvalError: needsConsent ? approvalChallenge(this.env) : undefined,
       oauthScopes: enabled(this.env) ? scopesForTool : undefined,
@@ -279,4 +293,31 @@ export class Account {
       await server.close();
     }
   }
+}
+
+async function listRequest(env, token, input) {
+  const status = input.proposalId;
+  const url = 'https://api.mercacount.app/mcp/list-proposals' + (status ? '/' + status : '');
+  const response = await fetch(url, {
+    method: status ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { Authorization: 'Bearer ' + token, 'X-MCP-Worker': env.MCP_INTROSPECTION_SECRET, 'Content-Type': 'application/json' },
+    body: status ? undefined : JSON.stringify(input),
+  });
+  if (!response.ok) throw new UserError(({
+    400: 'Revisa la operación, los envases y el código postal.',
+    401: 'Vuelve a conectar el asistente.',
+    403: 'Edición no autorizada o desactivada.',
+    404: 'Lista, producto o propuesta no disponible.',
+    409: 'Conflicto. Consulta la lista y prepara una operación nueva.',
+    422: 'Agrupa productos repetidos. Pide elegir la línea exacta y su reparto. Para recurrentes solo cabe una compra puntual aparte.',
+    503: 'Catálogo en sincronización. Inténtalo en unos minutos.',
+  })[response.status] || 'No se pudo consultar la propuesta.');
+  const result = await response.json();
+  if (result.status === 'covered') result.message = 'Lista ya cubierta';
+  for (const line of [...result.changes, ...result.covered]) {
+    line.participantCount = line.participantIds.length;
+    delete line.participants;
+    delete line.participantIds;
+  }
+  return result;
 }

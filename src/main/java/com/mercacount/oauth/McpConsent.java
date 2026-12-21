@@ -74,6 +74,7 @@ public class McpConsent {
     Map<String, Object> metadata() {
         var scopes = new ArrayList<>(List.of("lists:read", "cart:read"));
         if (options.write) scopes.add("cart:write");
+        if (options.listWrite) scopes.add("lists:write");
         if (options.confidential) scopes.add("offline_access");
         var data = new HashMap<String, Object>();
         data.put("issuer", ISS);
@@ -137,6 +138,7 @@ public class McpConsent {
     }
 
     private boolean hasRead(Set<String> scopes) {
+        if (scopes.contains("lists:write") && !scopes.contains("lists:read")) return false;
         if (scopes.contains("cart:write"))
             return scopes.contains("lists:read") && scopes.contains("cart:read");
         return scopes.contains("lists:read") || scopes.contains("cart:read");

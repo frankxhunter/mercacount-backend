@@ -18,6 +18,10 @@ import java.io.IOException;
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
+    @Override protected boolean shouldNotFilter(HttpServletRequest request) {
+        return request.getServletPath().startsWith("/mcp/list-proposals");
+    }
+
     private final JwtService jwtService;
     private final UserDetailsService userDetailsService;
 

@@ -68,7 +68,7 @@ function fixture() {
   return Object.assign(data, { source, shop, exporter: transfer(source, shop) });
 }
 
-test('el servidor stdio arranca desde otro directorio y anuncia las cinco herramientas', t => {
+test('el servidor stdio arranca desde otro directorio y anuncia las seis herramientas', t => {
   const dir = mkdtempSync(join(tmpdir(), 'mercacount-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const input = join(dir, 'in');
@@ -94,7 +94,7 @@ test('el servidor stdio arranca desde otro directorio y anuncia las cinco herram
   const responses = readFileSync(output, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.equal(responses.find(r => r.id === 1).result.serverInfo.name, 'mercacount');
   const { tools } = responses.find(r => r.id === 2).result;
-  assert.equal(tools.length, 5);
+  assert.equal(tools.length, 6);
   assert.deepEqual(tools.filter(tool => !tool.annotations.readOnlyHint).map(tool => tool.name),
     ['mercadona_confirmar_exportacion']);
 });
@@ -450,4 +450,33 @@ test('la exportación local se detiene si falta la lista o si hay homónimos', a
   f.source.lists = async () => [{ id: 1, name: 'Familia' }, { id: 2, name: 'familia' }];
   await assert.rejects(exportList('Familia', f), /varias listas/);
   assert.equal(f.writes.length, 0);
+});
+
+test('programados solo bajo petición, sin alterar los artículos de exportación', async () => {
+  const product = { id: 8, externalId: '23', name: 'Arroz', packaging: 'Caja' };
+  const active = { id: 1, product, quantity: 1, kind: 'once', state: 'active' };
+  const scheduled = { ...active, id: 2, kind: 'recurring', state: 'scheduled', recurrence: { every: 2, unit: 'week' } };
+  const source = mercacount(env, async () => Response.json([active, scheduled]));
+  assert.deepEqual(await source.items(1), [{ itemId: 1, externalId: '23', name: 'Arroz', packaging: 'Caja', quantity: 1 }]);
+  assert.equal((await source.items(1, false)).length, 1);
+  const items = await source.items(1, true);
+  assert.equal(items[1].productId, 8);
+  assert.equal(items[1].state, 'scheduled');
+  assert.deepEqual(items[1].recurrence, scheduled.recurrence);
+});
+
+test('la búsqueda de ingredientes agrupa consultas y limita las páginas', async t => {
+  const calls = [];
+  const source = { search: async (q, page, size) => { calls.push([q, page, size]); return { items: [] }; } };
+  const server = createServer({ source });
+  const client = new Client({ name: 'test', version: '1' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([client.connect(a), server.connect(b)]);
+  t.after(() => client.close());
+  const call = args => client.callTool({ name: 'mercacount_buscar_productos', arguments: args });
+  const response = await call({ q: ['Tomate', 'tomate ', 'Pasta'] });
+  assert.equal(response.structuredContent.results.length, 2);
+  assert.deepEqual(calls, [['tomate', 0, 10], ['pasta', 0, 10]]);
+  assert.ok((await call({ q: 'tomate', size: 21 })).isError);
+  assert.equal(calls.length, 2);
 });
