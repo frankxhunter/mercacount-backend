@@ -3,7 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { createServer } from '../mcp.mjs';
 import { UserError } from '../clients.mjs';
 import { accounts, link } from './accounts.mjs';
-import { challenge, enabled, introspect, metadata, metadataPath, permits, required, scopesForTool, writable } from './oauth.mjs';
+import { approvalChallenge, approvalTool, challenge, enabled, introspect, metadata, metadataPath, permits, required, scopesForTool, writable } from './oauth.mjs';
 import { clear, expire, proposals, review } from './proposals.mjs';
 import { vault } from './vault.mjs';
 
@@ -237,10 +237,14 @@ export class Account {
     }
     const parsedBody = await bodyOf(request);
     const scopes = required(parsedBody);
-    if (auth && !permits(auth, scopes)) return challenge(this.env, 403, scopes);
+    const requestApproval = parsedBody.method === 'tools/call' && parsedBody.params?.name === approvalTool;
+    const needsConsent = auth && writable(this.env) && !permits(auth, scopesForTool(approvalTool));
+    // Solo la solicitud de aprobación puede responder con el diálogo OAuth sin ejecutar la operación.
+    const prompt = requestApproval && needsConsent;
+    if (!prompt && auth && !permits(auth, scopes)) return challenge(this.env, 403, scopes);
     // Las claves de terminal no tienen propietario web que pueda aprobar.
     const canWrite = writable(this.env) && !!(digest || auth) && (!auth || auth.scopes.includes('cart:write'));
-    if (!canWrite && scopes?.includes('cart:write')) return challenge(this.env, 403, scopes);
+    if (!prompt && !canWrite && scopes?.includes('cart:write')) return challenge(this.env, 403, scopes);
     const origin = auth ? 'oauth-' + auth.id : 'key';
     const verify = async () => {
       if (!auth) return;
@@ -251,6 +255,8 @@ export class Account {
     const services = await accounts(store, fetch.bind(globalThis));
     services.previews = proposals(storage, store, origin, auth?.label ?? 'Clave personal', canWrite, verify);
     const server = createServer(services, {
+      approvalTool: writable(this.env) && auth ? approvalTool : undefined,
+      approvalError: needsConsent ? approvalChallenge(this.env) : undefined,
       oauthScopes: enabled(this.env) ? scopesForTool : undefined,
       advertiseWrite: writable(this.env) && !!(digest || auth),
     });
@@ -259,7 +265,16 @@ export class Account {
     });
     try {
       await server.connect(transport);
-      return await transport.handleRequest(request, { parsedBody });
+      const response = await transport.handleRequest(request, { parsedBody });
+      // El SDK conserva _meta, pero descarta securitySchemes en la raíz del descriptor.
+      if (parsedBody.method !== 'tools/list' || !enabled(this.env) || response.status !== 200) return response;
+      const body = await response.json();
+      for (const tool of body.result?.tools ?? []) {
+        if (tool._meta?.securitySchemes) tool.securitySchemes = tool._meta.securitySchemes;
+      }
+      const headers = new Headers(response.headers);
+      headers.delete('content-length');
+      return Response.json(body, { headers });
     } finally {
       await server.close();
     }
