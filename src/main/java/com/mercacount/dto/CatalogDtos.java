@@ -18,9 +18,13 @@ public final class CatalogDtos {
         }
     }
 
-    public record ProductPage(List<ProductResponse> items, int page, int size, long total) {
-        public static ProductPage from(Page<Product> page) {
-            return new ProductPage(page.getContent().stream().map(ProductResponse::from).toList(),
+    public record SearchResult(Long id, String externalId, String name, String packaging, String category,
+                               int unitPriceCents, Integer referencePriceCents, String referenceFormat,
+                               String imageUrl, boolean favorite) {}
+
+    public record ProductPage(List<SearchResult> items, int page, int size, long total) {
+        public static ProductPage from(Page<SearchResult> page) {
+            return new ProductPage(page.getContent(),
                     page.getNumber(), page.getSize(), page.getTotalElements());
         }
     }

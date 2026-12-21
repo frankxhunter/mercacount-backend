@@ -5,13 +5,13 @@ import com.mercacount.catalog.mercadona.MercadonaCatalogProvider;
 import com.mercacount.exceptions.BadRequestException;
 import com.mercacount.exceptions.CatalogUnavailableException;
 import com.mercacount.exceptions.ResourceNotFoundException;
+import com.mercacount.dto.CatalogDtos.SearchResult;
 import com.mercacount.models.Product;
 import com.mercacount.models.User;
 import com.mercacount.models.Warehouse;
 import com.mercacount.repositories.ProductRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -28,16 +28,11 @@ public class CatalogService {
         this.products = products;
     }
 
-    public Page<Product> search(User user, String query, int page, int size) {
+    public Page<SearchResult> search(User user, String query, int page, int size) {
         Warehouse w = warehouseFor(user);
         String q = TextNormalizer.normalize(query);
-        if (q.isEmpty()) {
-            PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE),
-                    Sort.by("name"));
-            return products.findByWarehouseIdAndActiveTrue(w.getId(), pageable);
-        }
         PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE));
-        return products.searchRanked(w.getId(), q, pageable);
+        return products.searchRanked(w.getId(), user.getId(), q, pageable);
     }
 
     public Product get(User user, Long productId) {
