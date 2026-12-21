@@ -19,6 +19,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -39,7 +41,7 @@ public class OrderService {
     @Transactional(readOnly = true)
     public List<OrderResponse> list(Long listId, User user) {
         lists.requireMembership(listId, user);
-        return orders.findAllByListIdOrderByCreatedAtDescIdDesc(listId).stream()
+        return orders.findAllByListIdOrderByPurchaseDateDescCreatedAtDescIdDesc(listId).stream()
                 .map(OrderResponse::from)
                 .toList();
     }
@@ -57,6 +59,8 @@ public class OrderService {
         order.setPaidBy(request.paidBy());
         order.setShippingCents(request.shippingCents());
         order.setCreatedAt(Instant.now());
+        order.setPurchaseDate(request.purchaseDate() != null ? request.purchaseDate()
+                : LocalDate.ofInstant(order.getCreatedAt(), ZoneId.of("Europe/Madrid")));
 
         Set<Long> seenItems = new HashSet<>();
         List<Item> toDelete = new ArrayList<>();
@@ -129,7 +133,7 @@ public class OrderService {
             balances.put(memberId, 0L);
         }
 
-        for (ShoppingOrder order : orders.findAllByListIdOrderByCreatedAtDescIdDesc(listId)) {
+        for (ShoppingOrder order : orders.findAllByListIdOrderByPurchaseDateDescCreatedAtDescIdDesc(listId)) {
             balances.merge(order.getPaidBy(), (long) order.getTotalCents(), Long::sum);
 
             for (OrderLine line : order.getLines()) {
