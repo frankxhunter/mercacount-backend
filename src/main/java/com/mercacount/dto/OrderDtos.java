@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 public final class OrderDtos {
@@ -23,6 +24,7 @@ public final class OrderDtos {
     }
 
     public record CreateOrderRequest(
+            LocalDate purchaseDate,
             @NotNull(message = "Payer is required")
             Long paidBy,
             @NotNull(message = "Shipping is required")
@@ -48,13 +50,14 @@ public final class OrderDtos {
     public record OrderResponse(
             Long id,
             Instant createdAt,
+            LocalDate purchaseDate,
             Long paidBy,
             int shippingCents,
             int totalCents,
             List<OrderLineResponse> lines) {
 
         public static OrderResponse from(ShoppingOrder order) {
-            return new OrderResponse(order.getId(), order.getCreatedAt(), order.getPaidBy(),
+            return new OrderResponse(order.getId(), order.getCreatedAt(), order.getPurchaseDate(), order.getPaidBy(),
                     order.getShippingCents(), order.getTotalCents(),
                     order.getLines().stream().map(OrderLineResponse::from).toList());
         }

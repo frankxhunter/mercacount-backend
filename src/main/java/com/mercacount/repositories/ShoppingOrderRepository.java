@@ -9,5 +9,5 @@ import java.util.List;
 public interface ShoppingOrderRepository extends JpaRepository<ShoppingOrder, Long> {
 
     @EntityGraph(attributePaths = "lines")
-    List<ShoppingOrder> findAllByListIdOrderByCreatedAtDescIdDesc(Long listId);
+    List<ShoppingOrder> findAllByListIdOrderByPurchaseDateDescCreatedAtDescIdDesc(Long listId);
 }
