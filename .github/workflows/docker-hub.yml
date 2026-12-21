@@ -1,0 +1,39 @@
+name: Publicar backend en Docker Hub
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-hub-master
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: frankxhunter/mercacount-backend
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Iniciar sesión en Docker Hub
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "::error::Falta configurar el secreto DOCKERHUB_TOKEN en GitHub Actions."
+            exit 1
+          fi
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username frankxhunter --password-stdin
+
+      - name: Construir y publicar la imagen
+        run: |
+          docker buildx build --file dockerfile --push \
+            --tag "$IMAGE:$GITHUB_SHA" \
+            --tag "$IMAGE:latest" .
