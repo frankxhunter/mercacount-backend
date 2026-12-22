@@ -3,7 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { createServer } from '../mcp.mjs';
 import { UserError } from '../clients.mjs';
 import { accounts, link } from './accounts.mjs';
-import { approvalChallenge, approvalTool, challenge, enabled, introspect, listWritable, metadata, metadataPath, permits, required, scopesForTool, writable } from './oauth.mjs';
+import { consentChallenge, approvalTool, challenge, enabled, introspect, listWritable, metadata, metadataPath, permits, required, scopesForTool, writable } from './oauth.mjs';
 import { clear, expire, proposals, review } from './proposals.mjs';
 import { vault } from './vault.mjs';
 
@@ -65,13 +65,7 @@ async function route(request, env) {
     } catch {
       return failure(503, 'No se pudo verificar el acceso.');
     }
-    if (!auth) {
-      let scopes;
-      if (enabled(env) && method === 'POST') {
-        try { scopes = required(await bodyOf(request)); } catch { /* sin operación */ }
-      }
-      return challenge(env, 401, scopes);
-    }
+    if (!auth) return challenge(env);
     owner = ownerId(env, auth.user);
   }
   if (path === '/mcp') {
@@ -239,18 +233,22 @@ export class Account {
     }
     const parsedBody = await bodyOf(request);
     const scopes = required(parsedBody);
-    const requestApproval = parsedBody.method === 'tools/call' && parsedBody.params?.name === approvalTool;
-    const needsConsent = auth && writable(this.env) && !permits(auth, scopesForTool(approvalTool));
-    // Solicitar permisos dentro de la herramienta sin ejecutar la operación.
     const offerLists = !!auth && listWritable(this.env);
-    const listCall = scopes?.includes('lists:write');
-    if (listCall && !offerLists) return challenge(this.env, 403, scopes);
-    const listConsent = listCall && !permits(auth, scopes);
-    const prompt = (requestApproval && needsConsent) || listConsent;
-    if (!prompt && auth && !permits(auth, scopes)) return challenge(this.env, 403, scopes);
-    // Las claves de terminal no tienen propietario web que pueda aprobar.
-    const canWrite = writable(this.env) && !!(digest || auth) && (!auth || auth.scopes.includes('cart:write'));
-    if (!prompt && !canWrite && scopes?.includes('cart:write')) return challenge(this.env, 403, scopes);
+    const cartCall = scopes?.includes('cart:read');
+    const cartWrite = writable(this.env) && !!(digest || auth);
+    if ((scopes?.includes('lists:write') && !offerLists) || (scopes?.includes('cart:write') && !cartWrite))
+      return challenge(this.env, 403, scopes);
+
+    // La autorización de la tienda solo se solicita al usarla y después de vincularla.
+    let toolError;
+    if (auth && cartCall && !await storage.get('mercadona')) {
+      toolError = { isError: true, content: [{ type: 'text',
+        text: 'Vincula Mercadona en Perfil → Integraciones → Servidor MCP y vuelve a intentarlo.' }] };
+    } else if (auth && !permits(auth, scopes)) {
+      if (!cartCall && !scopes.includes('lists:write')) return challenge(this.env, 403, scopes);
+      toolError = consentChallenge(this.env, auth, scopes);
+    }
+    const canWrite = cartWrite && (!auth || auth.scopes.includes('cart:write'));
     const origin = auth ? 'oauth-' + auth.id : 'key';
     const verify = async () => {
       if (!auth) return;
@@ -265,14 +263,11 @@ export class Account {
         if (!await storage.get('mercacount')) throw new UserError('Vincula MercaCount en tu perfil.');
         return listRequest(this.env, request.headers.get('X-Access'), input);
       } : undefined,
-      listError: listConsent ? {
-        isError: true, content: [{ type: 'text', text: 'Autoriza la lectura y edición de listas en MercaCount y repite la solicitud.' }],
-        _meta: { 'mcp/www_authenticate': [challenge(this.env, 403, scopes).headers.get('WWW-Authenticate')] },
-      } : undefined,
+      toolError,
       approvalTool: writable(this.env) && auth ? approvalTool : undefined,
-      approvalError: needsConsent ? approvalChallenge(this.env) : undefined,
+      suggestApproval: auth && writable(this.env) && !permits(auth, scopesForTool(approvalTool)),
       oauthScopes: enabled(this.env) ? scopesForTool : undefined,
-      advertiseWrite: writable(this.env) && !!(digest || auth),
+      advertiseWrite: cartWrite,
     });
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined, enableJsonResponse: true,

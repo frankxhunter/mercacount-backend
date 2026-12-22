@@ -61,6 +61,10 @@ public class McpProfileService {
         public Failure(int status) { this.status = status; }
     }
 
+    public boolean shopLinked(User user) {
+        return request(user, HttpMethod.GET, "", null, JsonNode.class).path("mercadona").asBoolean(false);
+    }
+
     public boolean listWriteEnabled(User user) {
         return request(user, HttpMethod.GET, "/list-write", null, JsonNode.class).path("enabled").asBoolean(false);
     }

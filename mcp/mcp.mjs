@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { message } from './clients.mjs';
 import { describeCart, transfer } from './transfer.mjs';
 
-export function createServer({ source, shop, previews }, { oauthScopes, advertiseWrite = true, approvalTool, approvalError, listChanges, listError } = {}) {
+export function createServer({ source, shop, previews }, { oauthScopes, advertiseWrite = true, approvalTool, suggestApproval, listChanges, toolError } = {}) {
   const server = new McpServer({ name: 'mercacount', version: '1.0.0' });
   const exporter = transfer(source, shop, Date.now, previews);
   const review = previews?.remote
@@ -20,10 +20,9 @@ export function createServer({ source, shop, previews }, { oauthScopes, advertis
       annotations: { readOnlyHint, destructiveHint: !readOnlyHint, openWorldHint: true },
     }, async input => {
       try {
-        if (listError && scopes?.includes('lists:write')) return listError;
-        if (approvalError && name === approvalTool) return approvalError;
+        if (toolError) return toolError;
         const data = await run(input);
-        if (approvalError && name === 'mercadona_preparar_exportacion' && data.changes.length) {
+        if (suggestApproval && name === 'mercadona_preparar_exportacion' && data.changes.length) {
           data.missingScope = 'cart:write';
           data.nextStep = 'Si el usuario quiere exportar, llama a ' + approvalTool + ' con el mismo listId para solicitar autorización.';
         }

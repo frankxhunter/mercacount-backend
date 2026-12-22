@@ -441,9 +441,9 @@ test('descubrimiento, validación de introspección, permisos mínimos y desacti
   const f = await fixture(t, flags);
   const missing = await f.call('/mcp', '', 'POST', rpc('mercadona_carrito'));
   assert.equal(missing.status, 401);
-  assert.equal(missing.headers.get('www-authenticate'), 'Bearer resource_metadata="https://www.mercacount.app' + discovery + '", scope="cart:read"');
+  assert.equal(missing.headers.get('www-authenticate'), 'Bearer resource_metadata="https://www.mercacount.app' + discovery + '", scope="lists:read"');
   assert.deepEqual(await (await f.call(discovery)).json(), {
-    resource, authorization_servers: [issuer], scopes_supported: ['lists:read', 'cart:read'],
+    resource, authorization_servers: [issuer], scopes_supported: ['lists:read'],
   });
   const a = grant(f, '12', 'alpha', 'lists:read');
   const discoveryResponse = await f.call('/mcp', a, 'POST', { jsonrpc: '2.0', id: 1, method: 'tools/list' },
@@ -460,12 +460,14 @@ test('descubrimiento, validación de introspección, permisos mínimos y desacti
     assert.equal((await f.call('/mcp', a, 'POST', rpc('mercacount_listas'))).status, 401);
   }
   f.tokens.set(a, data);
-  for (const [tool, scope] of [['mercadona_carrito', 'cart:read'], ['mercadona_preparar_exportacion', 'lists:read cart:read'],
-    ['mercadona_confirmar_exportacion', 'lists:read cart:read cart:write']]) {
-    const denied = await f.call('/mcp', a, 'POST', rpc(tool));
-    assert.equal(denied.status, 403);
-    assert.ok(denied.headers.get('www-authenticate').endsWith('error="insufficient_scope", scope="' + scope + '"'));
+  const unlinked = await f.client(a);
+  for (const [tool, args] of [['mercadona_carrito', {}], ['mercadona_preparar_exportacion', { listId: 1 }]]) {
+    const denied = await unlinked(tool, args);
+    assert.equal(denied.isError, true);
+    assert.match(denied.content[0].text, /Vincula Mercadona/);
+    assert.equal(denied._meta, undefined);
   }
+  assert.equal((await f.call('/mcp', a, 'POST', rpc('mercadona_confirmar_exportacion'))).status, 403);
   assert.deepEqual(f.requests, []);
   const key = await bootstrapProfile(f, '/profiles/12');
   const client = await f.client(a);
@@ -564,7 +566,9 @@ test('ChatGPT puede solicitar escritura desde una vista previa de solo lectura s
   assert.equal(denied.isError, true);
   assert.match(denied._meta['mcp/www_authenticate'][0], /error="insufficient_scope".*scope="lists:read cart:read cart:write".*error_description=/);
   assert.equal(f.requests.length, before);
-  assert.equal((await f.call('/mcp', token, 'POST', rpc('mercadona_confirmar_exportacion'))).status, 403);
+  const blocked = await call('mercadona_confirmar_exportacion', { previewId: crypto.randomUUID(), confirmar: true });
+  assert.equal(blocked.isError, true);
+  assert.match(blocked._meta['mcp/www_authenticate'][0], /cart:write/);
   const authorized = await f.client(grant(f, '12', 'chat2'));
   const proposal = (await authorized(tool, { listId: 1 })).structuredContent;
   assert.ok(proposal.reviewUrl.endsWith('/' + proposal.previewId));
@@ -581,7 +585,7 @@ test('la edición de listas requiere OAuth independiente y ofrece ampliar el per
   const call = await f.client(read);
   const challenge = await call(name, input);
   assert.equal(challenge.isError, true);
-  assert.match(challenge._meta['mcp/www_authenticate'][0], /scope="lists:read lists:write"/);
+  assert.match(challenge._meta['mcp/www_authenticate'][0], /scope="lists:read cart:read cart:write lists:write"/);
   assert.equal((await f.call('/mcp', key, 'POST', rpc(name))).status, 403);
   const result = await f.call('/mcp', read, 'POST', { jsonrpc: '2.0', id: 1, method: 'tools/list' },
     { Accept: 'application/json, text/event-stream' });
@@ -593,5 +597,29 @@ test('la edición de listas requiere OAuth independiente y ofrece ampliar el per
   }
   assert.ok(!tools.some(t => t.name === 'mercadona_confirmar_exportacion'));
   assert.equal((await (await f.call('/profiles/12/list-write', profile)).json()).enabled, true);
+  assert.deepEqual(f.writes, []);
+});
+
+test('conexión inicial con ambas listas y ampliación para Mercadona solo tras vincular', async t => {
+  const f = await fixture(t, { OAUTH_ENABLED: 'true', CART_WRITE_ENABLED: 'true', LIST_WRITE_ENABLED: 'true' });
+  assert.deepEqual((await (await f.call(discovery)).json()).scopes_supported, ['lists:read', 'lists:write']);
+  for (const body of [{ method: 'initialize' }, rpc('mercacount_listas'), rpc('mercadona_carrito')]) {
+    const first = await f.call('/mcp', '', 'POST', body);
+    assert.equal(first.status, 401);
+    assert.match(first.headers.get('www-authenticate'), /scope="lists:read lists:write"$/);
+  }
+  await linkSession(f, '/profiles/12', 'mercacount', 'mc-alice-0');
+  const client = await f.client(grant(f, '12', 'chat', 'lists:read lists:write'));
+  assert.ok((await client('mercacount_listas')).structuredContent);
+  const missing = await client('mercadona_solicitar_aprobacion', { listId: 1 });
+  assert.match(missing.content[0].text, /Vincula Mercadona/);
+  assert.equal(missing._meta, undefined);
+  await linkSession(f, '/profiles/12', 'mercadona', 'md-alice-0');
+  const before = f.requests.length;
+  const read = await client('mercadona_carrito');
+  assert.match(read._meta['mcp/www_authenticate'][0], /scope="lists:read lists:write cart:read"/);
+  const exportRequest = await client('mercadona_solicitar_aprobacion', { listId: 1 });
+  assert.match(exportRequest._meta['mcp/www_authenticate'][0], /scope="lists:read lists:write cart:read cart:write"/);
+  assert.equal(f.requests.length, before);
   assert.deepEqual(f.writes, []);
 });

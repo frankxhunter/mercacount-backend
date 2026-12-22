@@ -27,12 +27,15 @@ export const scopesForTool = name => permissions.get(name);
 export const required = body => body?.method === 'tools/call' && typeof body.params?.name === 'string'
   ? scopesForTool(body.params.name) : undefined;
 
+// El descubrimiento inicial solo pide listas. Mercadona requiere una sesión vinculada.
+export const initialScopes = env => listWritable(env) ? listWrite : lists;
+
 export function metadata(env) {
   if (!enabled(env)) return new Response(null, { status: 404 });
-  return Response.json({ resource, authorization_servers: [issuer], scopes_supported: [...(writable(env) ? write : read), ...(listWritable(env) ? ['lists:write'] : [])] });
+  return Response.json({ resource, authorization_servers: [issuer], scopes_supported: initialScopes(env) });
 }
 
-export function challenge(env, status = 401, scopes = lists) {
+export function challenge(env, status = 401, scopes = initialScopes(env)) {
   const params = [];
   if (enabled(env)) params.push('resource_metadata="' + site + metadataPath + '"');
   if (status === 403) params.push('error="insufficient_scope"');
@@ -41,12 +44,20 @@ export function challenge(env, status = 401, scopes = lists) {
 }
 
 // ChatGPT necesita el desafío dentro del resultado de la herramienta para volver a autorizar.
-export function approvalChallenge(env) {
-  const header = challenge(env, 403, write).headers.get('WWW-Authenticate');
+export function consentChallenge(env, auth, requiredScopes) {
+  // El cliente puede sustituir el token al ampliar permisos. Conservar los ya concedidos.
+  const scopes = [...new Set([...auth.scopes, ...requiredScopes])];
+  const header = challenge(env, 403, scopes).headers.get('WWW-Authenticate');
+  const cart = requiredScopes.includes('cart:read');
+  const edit = requiredScopes.includes('cart:write');
+  const text = edit ? 'Autoriza «Solicitar cambios en el carrito» y ambas lecturas en MercaCount.' :
+    cart ? 'Autoriza «Consultar el carrito» en MercaCount.' :
+      'Autoriza la lectura y edición de listas en MercaCount.';
+  const description = edit ? 'Authorize cart changes' : cart ? 'Authorize cart access' : 'Authorize list changes';
   return {
     isError: true,
-    content: [{ type: 'text', text: 'Autoriza «Solicitar cambios en el carrito» y ambas lecturas en MercaCount. Después repite la solicitud.' }],
-    _meta: { 'mcp/www_authenticate': [header + ', error_description="Authorize cart changes in MercaCount"'] },
+    content: [{ type: 'text', text: text + ' Después repite la solicitud.' }],
+    _meta: { 'mcp/www_authenticate': [header + ', error_description="' + description + ' in MercaCount"'] },
   };
 }
 
