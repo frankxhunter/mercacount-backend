@@ -175,3 +175,13 @@ npm run test:oauth
 La prueba levanta PostgreSQL 15 temporal, aplica Flyway, inicia Spring con un usuario piloto y conecta el Worker mediante Miniflare. Descarga los documentos públicos de [ChatGPT](https://chatgpt.com/oauth/client.json) y [Claude](https://claude.ai/oauth/mcp-oauth-client-metadata). Simula ambos clientes, comprueba PKCE, la lectura sin clave, el rechazo del carrito, la revocación individual y la continuidad del otro acceso y de la clave personal. Todo el tráfico de usuario se queda en local. La prueba termina los servicios al salir.
 
 Antes de publicar, comprueba el inicio de sesión desde ambos asistentes en un entorno de pruebas con el proxy público. Verifica los encabezados de descubrimiento y la actualización de la PWA. Mantén la escritura desactivada durante el piloto de lectura.
+
+## Edición de listas y recetas
+
+Publica Spring con la migración V7, la web y el Worker con la escritura desactivada. Para el piloto configura los usuarios en `MCP_OAUTH_PILOT_IDS`. Con OAuth activo, habilita `MCP_LIST_WRITE_ENABLED=true` en Spring y `LIST_WRITE_ENABLED=true` en el Worker. Conserva los valores existentes de OAuth y carrito al desplegar. La edición requiere un consentimiento explícito para `lists:read` y `lists:write`. El Worker usa el canal privado de perfil para comprobar el interruptor al aplicar. Las claves personales y el servidor local solo acceden a la lectura de listas.
+
+1. Identifica la lista por ID. Busca los productos de la zona y consulta los artículos. Agrupa ingredientes compatibles, ajusta las raciones y pregunta por formatos desconocidos. El precio de referencia no garantiza el contenido neto.
+2. Usa `mercacount_preparar_cambios` con `listId`, `operationId`, de 1 a 50 entradas en `changes` y las omisiones autorizadas en `skipped`. Usa `add` para sumar y `ensure` para cubrir un mínimo de envases por `productId`. Para `set` y `remove` indica el `itemId` exacto. Solo `remove` omite `quantity`. Para recetas muestra la cantidad original en `recipeAmount`. Una línea recurrente exige permiso para una compra puntual independiente con `separate: true`.
+3. Reutiliza el identificador de operación solo en reintentos idénticos. Comparte `reviewUrl` si hay cambios. La propuesta dura hasta cinco minutos y se resuelve en la web. Consulta `mercacount_estado_cambios` con `proposalId`. Si hay conflicto vuelve a leer antes de preparar otra propuesta. La exportación al carrito requiere su propio proceso.
+
+Para revertir, deshabilita primero la escritura de listas en Spring y después en el Worker. Antes de reactivar, espera cinco minutos para que caduquen todas las solicitudes pendientes. La limpieza elimina las propuestas un día después del vencimiento. Revocar la autorización las elimina de inmediato.

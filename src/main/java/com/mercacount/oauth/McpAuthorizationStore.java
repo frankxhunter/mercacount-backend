@@ -182,6 +182,10 @@ public class McpAuthorizationStore implements OAuth2AuthorizationService, McpGra
         return db.update("delete from mcp_grant where owner_id=? and id=?", userId, id) == 1;
     }
 
+    @Override public void cancelListProposals(long userId) {
+        db.update("update mcp_list_proposal set status='cancelled' where owner_id=? and status='pending'", userId);
+    }
+
     @Override @Transactional public void revokeAll(long userId) {
         db.update("delete from mcp_consent where owner_id=?", userId);
         db.update("delete from mcp_grant where owner_id=?", userId);

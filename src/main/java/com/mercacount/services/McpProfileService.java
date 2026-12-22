@@ -61,6 +61,10 @@ public class McpProfileService {
         public Failure(int status) { this.status = status; }
     }
 
+    public boolean listWriteEnabled(User user) {
+        return request(user, HttpMethod.GET, "/list-write", null, JsonNode.class).path("enabled").asBoolean(false);
+    }
+
     public Status status(User user) { return send(user, HttpMethod.GET, "", null); }
     public Status revoke(User user) { return send(user, HttpMethod.DELETE, "/key", null); }
     public Status disconnect(User user) {
@@ -101,6 +105,7 @@ public class McpProfileService {
     }
 
     public Status unlink(User user, boolean shop) {
+        if (!shop) grants.cancelListProposals(user.getId());
         return send(user, HttpMethod.DELETE, shop ? "/mercadona" : "/mercacount", null);
     }
 

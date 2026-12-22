@@ -78,7 +78,10 @@ function needsRefresh(token, key) {
 const listsSchema = z.array(z.object({ id: positiveInt, name: text }));
 const itemsSchema = z.array(z.object({
   id: positiveInt, quantity: positiveInt, state: z.enum(['active', 'scheduled']),
-  product: z.object({ externalId: text, name: text, packaging: text.nullish() }),
+  kind: z.enum(['once', 'recurring']).optional(),
+  recurrence: z.object({ every: positiveInt, unit: text }).nullish(),
+  nextAppearance: text.nullish(),
+  product: z.object({ id: positiveInt.optional(), externalId: text, name: text, packaging: text.nullish() }),
 }));
 
 const pair = z.object({ token: text, refreshToken: text });
@@ -143,10 +146,28 @@ export function mercacount(env, fetchFn = fetch, store) {
   return {
     origin,
     lists: async () => listsSchema.parse(await get('/lists')),
-    async items(listId) {
+    async search(q, page, size) {
+      try {
+        const data = await get('/catalog/search?' + new URLSearchParams({ q, page, size }));
+        const items = z.array(z.object({
+          id: positiveInt, name: text, packaging: text.nullish(), unitPriceCents: z.int().nonnegative(),
+          referencePriceCents: z.int().nullish(), referenceFormat: text.nullish(),
+        })).parse(data.items);
+        return { page, size, total: z.int().nonnegative().parse(data.total),
+          items: items.map(({ id, ...product }) => ({ productId: id, ...product })) };
+      } catch (error) {
+        if (error.status === 400) throw new UserError('Configura el código postal en tu perfil de MercaCount.');
+        if (error.status === 503) throw new UserError('Catálogo en sincronización. Vuelve a buscar en unos minutos.');
+        throw error;
+      }
+    },
+    async items(listId, includeScheduled) {
       const items = itemsSchema.parse(await get(`/lists/${positiveInt.parse(listId)}/items`));
-      return items.filter(item => item.state === 'active').map(({ id, quantity, product }) => ({
-        itemId: id, quantity, ...product,
+      // La exportación conserva su instantánea original incluso entre versiones del Worker.
+      if (includeScheduled === undefined) return items.filter(item => item.state === 'active')
+        .map(({ id, quantity, product: { id: internal, ...product } }) => ({ itemId: id, quantity, ...product }));
+      return items.filter(item => includeScheduled || item.state === 'active').map(({ id, product, ...detail }) => ({
+        itemId: id, productId: product.id, ...detail, externalId: product.externalId, name: product.name, packaging: product.packaging,
       }));
     },
   };

@@ -8,6 +8,8 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 
 public interface ShoppingListRepository extends JpaRepository<ShoppingList, Long> {
+    @Query(value = "select id from shopping_lists where id = :id for update", nativeQuery = true)
+    Long lockList(@Param("id") Long id);
 
     @Query("select m.list from ListMember m where m.user.id = :userId order by m.list.createdAt desc")
     List<ShoppingList> findAllByMember(@Param("userId") Long userId);

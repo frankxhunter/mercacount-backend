@@ -58,6 +58,7 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppC
         "MCP_OAUTH_ENABLED=true",
         "MCP_OAUTH_PILOT_IDS=1,2",
         "MCP_CART_WRITE_ENABLED=true",
+        "MCP_LIST_WRITE_ENABLED=true",
         "MCP_OAUTH_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "MCP_INTROSPECTION_SECRET=" + McpOAuthFlowTest.WORKER,
         """
@@ -182,6 +183,22 @@ class McpOAuthFlowTest {
     private JsonNode introspect(String token) throws Exception {
         return body(mvc.perform(post("/oauth2/introspect").secure(true).with(httpBasic("mcp-worker", WORKER))
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED).param("token", token)));
+    }
+
+    @Test void listWriteRequiresListReadAtBothSteps() throws Exception {
+        mvc.perform(authorize("mobile", CALLBACK, RESOURCE)
+                .with(req -> { req.setParameter("scope", "cart:read lists:write"); return req; }))
+                .andExpect(status().isBadRequest());
+        var response = mvc.perform(authorize("mobile", CALLBACK, RESOURCE)
+                .with(req -> { req.setParameter("scope", "lists:read cart:read lists:write"); return req; }))
+                .andExpect(status().is3xxRedirection()).andReturn().getResponse();
+        String uri = response.getRedirectedUrl().replace(FRONT + "/oauth/", "/api/me/mcp/");
+        var cookies = response.getCookies();
+        mvc.perform(get(uri).secure(true).cookie(cookies).with(user("alice")).header("Origin", FRONT))
+                .andExpect(status().isOk());
+        mvc.perform(decision(new Browser(uri, cookies, "alice"), true, List.of("cart:read", "lists:write")))
+                .andExpect(status().isBadRequest());
+        assertTrue(grants.list(1).isEmpty());
     }
 
     @Test void pilotAndWritePermissionsAreCheckedBySpring() throws Exception {

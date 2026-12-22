@@ -40,7 +40,7 @@ export async function accounts(vault, fetchFn) {
     const saved = await vault.get(provider);
     if (!saved) {
       const missing = async () => { throw new UserError('Vincula la cuenta de ' + provider + ' antes de continuar.'); };
-      return { lists: missing, items: missing, cart: missing, product: missing, update: missing };
+      return { lists: missing, search: missing, items: missing, cart: missing, product: missing, update: missing };
     }
     return client(provider, saved, {
       read: () => saved,

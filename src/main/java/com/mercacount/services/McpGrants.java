@@ -8,5 +8,6 @@ public interface McpGrants {
     boolean allowsOAuth(long userId);
     List<Grant> list(long userId);
     boolean revoke(long userId, String id);
+    void cancelListProposals(long userId);
     void revokeAll(long userId);
 }

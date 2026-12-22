@@ -4,12 +4,16 @@ const resource = site + '/mcp';
 export const metadataPath = '/.well-known/oauth-protected-resource/mcp';
 
 const lists = ['lists:read'];
+const listWrite = [...lists, 'lists:write'];
 const read = [...lists, 'cart:read'];
 const write = [...read, 'cart:write'];
 export const approvalTool = 'mercadona_solicitar_aprobacion';
 const permissions = new Map([
   ['mercacount_listas', lists],
   ['mercacount_articulos', lists],
+  ['mercacount_buscar_productos', lists],
+  ['mercacount_preparar_cambios', listWrite],
+  ['mercacount_estado_cambios', listWrite],
   ['mercadona_carrito', ['cart:read']],
   ['mercadona_preparar_exportacion', read],
   [approvalTool, write],
@@ -17,6 +21,7 @@ const permissions = new Map([
 ]);
 
 export const enabled = env => env.OAUTH_ENABLED === 'true';
+export const listWritable = env => enabled(env) && env.LIST_WRITE_ENABLED === 'true';
 export const writable = env => env.CART_WRITE_ENABLED === 'true';
 export const scopesForTool = name => permissions.get(name);
 export const required = body => body?.method === 'tools/call' && typeof body.params?.name === 'string'
@@ -24,7 +29,7 @@ export const required = body => body?.method === 'tools/call' && typeof body.par
 
 export function metadata(env) {
   if (!enabled(env)) return new Response(null, { status: 404 });
-  return Response.json({ resource, authorization_servers: [issuer], scopes_supported: writable(env) ? write : read });
+  return Response.json({ resource, authorization_servers: [issuer], scopes_supported: [...(writable(env) ? write : read), ...(listWritable(env) ? ['lists:write'] : [])] });
 }
 
 export function challenge(env, status = 401, scopes = lists) {
@@ -67,7 +72,7 @@ export async function introspect(env, token) {
       typeof data.authorization_id !== 'string' || !/^[\w-]{1,128}$/.test(data.authorization_id) ||
       typeof data.scope !== 'string') return null;
   const scopes = data.scope.split(' ');
-  if (!scopes.some(s => read.includes(s)) || scopes.some(s => !write.includes(s) && s !== 'offline_access')) return null;
+  if (!scopes.some(s => read.includes(s)) || scopes.some(s => !write.includes(s) && s !== 'lists:write' && s !== 'offline_access')) return null;
   return { user: data.sub, id: data.authorization_id, client: data.client_id, expires: data.exp * 1000,
     label: typeof data.client_name === 'string' && data.client_name.trim() ? data.client_name : data.client_id, scopes };
 }
