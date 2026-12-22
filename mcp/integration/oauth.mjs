@@ -85,6 +85,10 @@ async function main() {
       await req('/api/auth/login', post({ email: 'pilot@example.test', password: 'Testing-1abc' }))
     ).json();
     const headers = { Authorization: 'Bearer ' + token };
+    const initial = await mf.dispatchFetch(resource, post({ jsonrpc: '2.0', id: 1, method: 'initialize' }));
+    assert.equal(initial.status, 401);
+    const scope = /scope="([^"]+)"/.exec(initial.headers.get('www-authenticate'))[1];
+    assert.equal(scope, 'lists:read lists:write');
     const tokens = [];
     for (const c of JSON.parse(env.MCP_OAUTH_CLIENTS)) {
       const verifier = crypto.randomBytes(40).toString('base64url');
@@ -92,7 +96,7 @@ async function main() {
         response_type: 'code',
         client_id: c.id,
         redirect_uri: c.redirectUri,
-        scope: 'lists:read lists:write',
+        scope,
         state: 'test+&%',
         resource,
         code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
@@ -102,9 +106,10 @@ async function main() {
       const cookie = r.headers.get('set-cookie').split(';')[0];
       const path = '/api/me/mcp/consent/' + r.headers.get('location').split('/').pop();
       const h = { ...headers, cookie, Origin: web };
-      await req(path, { headers: h });
+      const consent = await (await req(path, { headers: h })).json();
+      assert.deepEqual(consent.scopes.sort(), ['lists:read', 'lists:write']);
       const { redirectUrl } = await (
-        await req(path, post({ approved: true, scopes: ['lists:read', 'lists:write'] }, h))
+        await req(path, post({ approved: true, scopes: consent.scopes }, h))
       ).json();
       const cb = new URL(redirectUrl);
       assert.equal(cb.origin + cb.pathname, c.redirectUri);
@@ -148,7 +153,7 @@ async function main() {
     await rpc(tokens[0]);
     await rpc(tokens[1]);
     await rpc(key);
-    await rpc(tokens[0], 403, 'mercadona_carrito');
+    await rpc(tokens[0], 200, 'mercadona_carrito', {}, true);
     const prepare = (args, error) => rpc(tokens[0], 200, 'mercacount_preparar_cambios', args, error);
     const lookup = (proposalId, index = 0, error = false) =>
       rpc(tokens[index], 200, 'mercacount_estado_cambios', { proposalId }, error);

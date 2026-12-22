@@ -111,6 +111,7 @@ class McpOAuthFlowTest {
     @Autowired WebApplicationContext context;
     @Autowired JdbcTemplate db;
     @Autowired McpGrants grants;
+    @Autowired McpProfileService profiles;
     @Autowired ObjectMapper json;
     private MockMvc mvc;
 
@@ -118,6 +119,7 @@ class McpOAuthFlowTest {
         mvc = webAppContextSetup(context).apply(springSecurity()).build();
         grants.revokeAll(1);
         grants.revokeAll(2);
+        when(profiles.shopLinked(any())).thenReturn(true);
     }
 
     private MockHttpServletRequestBuilder authorize(String client, String redirect, String resource) throws Exception {
@@ -183,6 +185,34 @@ class McpOAuthFlowTest {
     private JsonNode introspect(String token) throws Exception {
         return body(mvc.perform(post("/oauth2/introspect").secure(true).with(httpBasic("mcp-worker", WORKER))
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED).param("token", token)));
+    }
+
+    @Test void unlinkedShopIsNeitherOfferedNorGrantedOnBroadRequests() throws Exception {
+        when(profiles.shopLinked(any())).thenReturn(false);
+        var response = mvc.perform(authorize("mobile", CALLBACK, RESOURCE)
+                .with(req -> { req.setParameter("scope", "lists:read lists:write cart:read cart:write"); return req; }))
+                .andExpect(status().is3xxRedirection()).andReturn().getResponse();
+        String uri = response.getRedirectedUrl().replace(FRONT + "/oauth/", "/api/me/mcp/");
+        var cookies = response.getCookies();
+        mvc.perform(get(uri).secure(true).cookie(cookies).with(user("alice")).header("Origin", FRONT))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.scopes", org.hamcrest.Matchers.containsInAnyOrder("lists:read", "lists:write")));
+        mvc.perform(decision(new Browser(uri, cookies, "alice"), true, List.of("lists:read", "cart:read")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test void defaultScopesAllowListChangesButNotCartAccess() throws Exception {
+        var response = mvc.perform(authorize("mobile", CALLBACK, RESOURCE)
+                .with(req -> { req.removeParameter("scope"); return req; }))
+                .andExpect(status().is3xxRedirection()).andReturn().getResponse();
+        String uri = response.getRedirectedUrl().replace(FRONT + "/oauth/", "/api/me/mcp/");
+        var cookies = response.getCookies();
+        mvc.perform(get(uri).secure(true).cookie(cookies).with(user("alice")).header("Origin", FRONT))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.scopes", org.hamcrest.Matchers.containsInAnyOrder("lists:read", "lists:write")));
+        var readOnly = start("mobile", "alice");
+        mvc.perform(decision(readOnly, true, List.of("lists:read", "lists:write")))
+                .andExpect(status().isBadRequest());
     }
 
     @Test void listWriteRequiresListReadAtBothSteps() throws Exception {

@@ -161,6 +161,12 @@ Las altas de sesión de MercaCount con `If-None-Match: *` rechazan con 409 la su
 4. Cada petición OAuth se valida en `https://api.mercacount.app/oauth2/introspect`. El fallo del emisor devuelve 503 y las claves siguen funcionando. Las listas y artículos exigen `lists:read`, el carrito exige `cart:read` y la preparación requiere ambos permisos. La escritura añade `cart:write` y aprobación web. Habilita `MCP_CART_WRITE_ENABLED=true` en Spring y `CART_WRITE_ENABLED=true` en el Worker solo después de comprobar el flujo con tienda simulada y dos confirmaciones simultáneas.
 5. Para desactivar, apaga primero `CART_WRITE_ENABLED` y después `OAUTH_ENABLED` en el Worker. Desactiva los equivalentes de Spring y retira las autorizaciones. El Worker deja de publicar metadatos sin eliminar sesiones ni claves. Conserva esta versión del contrato de perfil durante la recuperación.
 
+### Permisos de la primera conexión
+
+El recurso MCP anuncia en sus metadatos y en el primer 401 únicamente los permisos de listas. Con la edición activa pide `lists:read lists:write`. La web preselecciona ambos y permite desmarcar la edición. Spring usa ese mismo valor si el cliente omite `scope` y respeta las solicitudes explícitas de solo lectura. Las autorizaciones existentes conservan sus permisos hasta que se renueven con el consentimiento del usuario.
+
+El emisor OAuth sigue publicando todos los permisos disponibles. Si se intenta usar Mercadona sin vincularla, el Worker indica dónde hacerlo. Con la tienda vinculada, la herramienta solicita los permisos de carrito que necesita junto con los ya concedidos. El usuario elige los permisos de carrito en la web. Cada cambio de lista o carrito sigue requiriendo la revisión de la propuesta.
+
 ## Prueba local de integración OAuth
 
 Con Java 21, Maven, Node 24, Docker y los puertos locales 18952 y 18953 libres, ejecuta desde la raíz del backend los siguientes comandos.

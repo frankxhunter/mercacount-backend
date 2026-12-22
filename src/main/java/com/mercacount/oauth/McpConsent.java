@@ -117,7 +117,9 @@ public class McpConsent {
         check("code".equals(request.getParameter("response_type")) && RESOURCE.equals(request.getParameter("resource")));
         check(challenge != null && challenge.matches("[A-Za-z0-9_-]{43}") &&
                 "S256".equals(request.getParameter("code_challenge_method")));
-        var scope = Objects.requireNonNullElse(request.getParameter("scope"), "lists:read");
+        // Respetar siempre un alcance explícito, incluso si se pide solo lectura.
+        String defaults = options.listWrite ? "lists:read lists:write" : "lists:read";
+        var scope = Objects.requireNonNullElse(request.getParameter("scope"), defaults);
         var scopes = new LinkedHashSet<>(List.of(scope.split(" ")));
         check(client.getScopes().containsAll(scopes) && hasRead(scopes));
         var pending = new Pending(id, redirect, request.getParameter("state"), challenge, scopes);
@@ -166,8 +168,14 @@ public class McpConsent {
     Map<String, Object> detail(@PathVariable String ref, Principal principal, HttpServletRequest request) throws IOException {
         var user = users.get(principal);
         var data = pending(ref, request, user.getId(), false);
+        // Algunos clientes envían todos los permisos del emisor al conectar.
+        var available = new LinkedHashSet<>(data.scopes);
+        if (available.contains("cart:read") && !profiles.shopLinked(user)) {
+            available.removeAll(Set.of("cart:read", "cart:write"));
+            check(hasRead(available));
+        }
         return Map.of("clientId", data.clientId, "clientName", clients.findByClientId(data.clientId).getClientName(),
-                "scopes", data.scopes, "email", user.getEmail());
+                "scopes", available, "email", user.getEmail());
     }
 
     @PostMapping(PATH)
@@ -187,8 +195,7 @@ public class McpConsent {
             callback.queryParam("error", "access_denied");
         } else {
             check(decision.scopes != null && hasRead(decision.scopes) && data.scopes.containsAll(decision.scopes));
-            check(!decision.scopes.contains("cart:write") ||
-                    decision.scopes.containsAll(Set.of("lists:read", "cart:read")));
+            if (decision.scopes.contains("cart:read")) check(profiles.shopLinked(user));
             if (decision.scopes.contains("lists:read")) profiles.ensureMercaCount(user);
             var auth = UsernamePasswordAuthenticationToken.authenticated(Long.toString(user.getId()), null, List.of());
             var codeRequest = new OAuth2AuthorizationCodeRequestAuthenticationToken(ISS + "/oauth2/authorize",
