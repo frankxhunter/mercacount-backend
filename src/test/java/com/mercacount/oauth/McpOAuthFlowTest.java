@@ -286,7 +286,7 @@ class McpOAuthFlowTest {
                 .andExpect(status().is4xxClientError());
         String code = code("mobile", "alice");
         var result = body(mvc.perform(exchange("mobile", code, VERIFIER, RESOURCE)));
-        assertFalse(result.has("refresh_token"));
+        assertFalse(result.path("refresh_token").asText().isBlank());
         assertTrue(result.path("expires_in").asInt() > 0 && result.path("expires_in").asInt() <= 600);
         mvc.perform(exchange("mobile", code, VERIFIER, RESOURCE)).andExpect(status().is4xxClientError());
     }
@@ -314,6 +314,32 @@ class McpOAuthFlowTest {
         grants.revokeAll(1);
         assertFalse(introspect(b).path("active").asBoolean());
         assertEquals("2", introspect(c).path("sub").asText());
+    }
+
+    private MockHttpServletRequestBuilder publicRefresh(String client, String token) {
+        return post("/oauth2/token").secure(true).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("grant_type", "refresh_token").param("client_id", client)
+                .param("refresh_token", token);
+    }
+
+    @Test void publicSessionRotatesForNinetyDaysWithoutChangingPermissions() throws Exception {
+        var initial = token("mobile", "alice");
+        String first = initial.get("refresh_token").asText();
+        String access = initial.get("access_token").asText();
+        String id = introspect(access).get("authorization_id").asText();
+        long expiry = db.queryForObject("select expires_at from mcp_grant where id=?", Long.class, id);
+        assertTrue(expiry >= McpAuthorizationStore.now() + 90L * 86400 - 5);
+        mvc.perform(publicRefresh("desktop", first)).andExpect(status().is4xxClientError());
+        mvc.perform(publicRefresh("mobile", first).param("scope", "lists:write")).andExpect(status().is4xxClientError());
+        mvc.perform(publicRefresh("mobile", first).param("resource", "other")).andExpect(status().is4xxClientError());
+        var next = body(mvc.perform(publicRefresh("mobile", first)));
+        assertNotEquals(first, next.get("refresh_token").asText());
+        assertFalse(introspect(access).get("active").asBoolean());
+        var claims = introspect(next.get("access_token").asText());
+        assertEquals(id, claims.get("authorization_id").asText());
+        assertEquals("lists:read", claims.get("scope").asText());
+        mvc.perform(publicRefresh("mobile", first)).andExpect(status().is4xxClientError());
+        mvc.perform(publicRefresh("mobile", next.get("refresh_token").asText())).andExpect(status().is4xxClientError());
     }
 
     private ResultActions refresh(String token) throws Exception {

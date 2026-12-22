@@ -59,7 +59,7 @@ function accessToken(value, key) {
 }
 
 // La API valida el acceso. Si el JWT no se puede leer, esperamos su respuesta.
-function jwtClaims(token) {
+export function jwtClaims(token) {
   const parts = token.split('.');
   if (parts.length !== 3) return;
   try {

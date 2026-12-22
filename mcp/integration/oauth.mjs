@@ -46,6 +46,12 @@ async function main() {
           headers: Object.fromEntries(r.headers),
           body: r.method === 'POST' ? await r.text() : undefined,
         });
+        if (url.pathname === '/api/auth/refresh') {
+          const session = await res.clone().json();
+          assert.equal(session.refreshExpiresInMs, 90 * 86400000);
+          const claims = JSON.parse(Buffer.from(session.refreshToken.split('.')[1], 'base64url'));
+          assert.equal(claims.exp - claims.iat, 90 * 86400);
+        }
         console.log('worker ->', url.pathname, res.status);
         return new Response(await res.arrayBuffer(), { status: res.status, headers: res.headers });
       },
@@ -127,7 +133,13 @@ async function main() {
           }),
         })
       ).json();
-      tokens.push(result.access_token);
+      assert.ok(result.refresh_token);
+      const renewed = await (await req('/oauth2/token', {
+        method: 'POST',
+        body: new URLSearchParams({ client_id: c.id, grant_type: 'refresh_token', resource, refresh_token: result.refresh_token }),
+      })).json();
+      assert.ok(renewed.refresh_token && renewed.refresh_token !== result.refresh_token);
+      tokens.push(renewed.access_token);
     }
     const profile = await (await req('/api/me/mcp', { headers })).json();
     assert.equal(profile.active, false);
@@ -168,6 +180,7 @@ async function main() {
     assert.equal(plan.covered.length, 1);
     assert.equal(plan.additionalCents, 270);
     assert.equal(plan.changes.length, 2);
+    assert.deepEqual(plan.changes.map(line => line.participantCount), [2, 2]);
     assert.equal((await prepare(recipe)).proposalId, plan.proposalId);
     await prepare({ ...recipe, skipped: [] }, true);
     await lookup(plan.proposalId, 1, true);
@@ -193,6 +206,14 @@ async function main() {
     assert.equal((await readItems()).length, 2);
     const add = { listId: 1, operationId: 'sum', changes: [{ op: 'add', productId: 1, quantity: 2 }] };
     assert.equal((await decide((await prepare(add)).proposalId, false)).status, 'cancelled');
+    const personal = await prepare({ ...add, operationId: 'private', changes: [{ ...add.changes[0], onlyMe: true }] });
+    assert.equal(personal.changes[0].participantCount, 1);
+    assert.equal(personal.changes[0].current, 0);
+    assert.equal((await decide(personal.proposalId)).status, 'applied');
+    const milk = (await (await req('/api/lists/1/items', { headers })).json()).filter(i => i.product.id === 1);
+    assert.equal(milk.length, 2);
+    assert.deepEqual(milk.find(i => i.quantity === 2).participantIds, [1]);
+    assert.deepEqual(milk.find(i => i.quantity === 1).participantIds.sort(), [1,2]);
     const pending = await prepare({ ...add, operationId: 'pending' });
     const first = profile.applications.find((a) => a.clientName === 'ChatGPT');
     await req('/api/me/mcp/applications/' + first.id, { method: 'DELETE', headers });
@@ -204,7 +225,7 @@ async function main() {
     await req('/api/lists/1/leave', post({}, headers));
     assert.equal((await fetch(api + '/api/me/mcp/list-proposals/' + remaining.proposalId, post({ approved: true }, headers))).status, 404);
     const afterLeave = await (await req('/api/lists/1/items', { headers: { Authorization: 'Bearer ' + second.token } })).json();
-    assert.equal(afterLeave.find(i => i.product.id === 1).quantity, 1);
+    assert.equal(afterLeave.find(i => i.id === 1).quantity, 1);
     console.log('OAuth MCP verificado con dos clientes simulados y clave personal.');
   } finally {
     bridge.close();

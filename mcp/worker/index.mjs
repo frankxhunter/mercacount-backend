@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { createServer } from '../mcp.mjs';
-import { UserError } from '../clients.mjs';
+import { jwtClaims, UserError } from '../clients.mjs';
 import { accounts, link } from './accounts.mjs';
 import { consentChallenge, approvalTool, challenge, enabled, introspect, listWritable, metadata, metadataPath, permits, required, scopesForTool, writable } from './oauth.mjs';
 import { clear, expire, proposals, review } from './proposals.mjs';
@@ -10,7 +10,7 @@ import { vault } from './vault.mjs';
 const hex = /^[a-f0-9]{64}$/;
 const personal = /^mc_[a-f0-9]{64}$/;
 const profileKey = /^mc_([a-f0-9]{64})_[a-f0-9]{64}$/;
-const profileRoute = /^\/profiles\/([1-9]\d{0,18})(\/(?:key|mercacount|mercadona|list-write|grants\/[\w-]{1,128}|proposals\/[0-9a-f-]{36}))?$/;
+const profileRoute = /^\/profiles\/([1-9]\d{0,18})(\/(?:key|mercacount|renew-mercacount|mercadona|list-write|grants\/[\w-]{1,128}|proposals\/[0-9a-f-]{36}))?$/;
 const providerPath = /^\/account\/(mercacount|mercadona)$/;
 const json = (body, status = 200) => Response.json(body, { status });
 const failure = (status, error) => json({ error }, status);
@@ -145,7 +145,8 @@ export class Account {
     const storage = this.ctx.storage;
     const store = await vault(this.ctx, this.env.ENCRYPTION_KEY);
     const current = await storage.get('credential');
-    const status = async (credential, apiKey) => json({
+    const status = async (credential, apiKey, renewMercaCount) => json({
+      renewMercaCount,
       active: !!credential, suffix: credential?.suffix, apiKey,
       mercacount: !!await storage.get('mercacount'),
       mercadona: !!await storage.get('mercadona'),
@@ -160,7 +161,20 @@ export class Account {
     if (path.startsWith('/profile/proposals/') && ['GET', 'POST'].includes(method)) {
       return review(storage, store, this.env, path.split('/').at(-1), method === 'POST' ? await bodyOf(request) : undefined);
     }
-    if (path === '/profile' && method === 'GET') return status(current);
+    // Migrar sesiones cortas al volver a autorizar. Solo Spring valida y emite la nueva sesión.
+    const needsRenewal = async () => {
+      const session = await store.get('mercacount');
+      const exp = jwtClaims(session?.refreshToken || '')?.exp;
+      return Number.isFinite(exp) && exp * 1000 < Date.now() + 89 * 86400000;
+    };
+    if (path === '/profile' && method === 'GET') {
+      return status(current, undefined, await needsRenewal() || undefined);
+    }
+    if (path === '/profile/renew-mercacount' && method === 'PUT') {
+      if (!await needsRenewal()) return failure(409, 'La sesión ya ha cambiado.');
+      await link('mercacount', await bodyOf(request), store, fetch.bind(globalThis));
+      return status(current);
+    }
     if (path === '/profile' && method === 'DELETE') {
       await clear(storage);
       await storage.delete(['credential', 'mercacount', 'mercadona', 'preview']);

@@ -130,6 +130,7 @@ El Worker devuelve `active` para la clave y `mercacount` y `mercadona` para las 
 | POST | `/profiles/{id}/key` | Emite una clave. Si falta la sesión de MercaCount, exige el objeto JSON de alta con `refreshToken` y valida la vinculación. Si ya hay sesión, envía el POST sin cuerpo para conservarla. |
 | DELETE | `/profiles/{id}/key` | Revoca la clave e invalida la propuesta pendiente. Conserva ambas sesiones. |
 | PUT | `/profiles/{id}/mercacount` | Valida y guarda una sesión dedicada con `refreshToken`, sin exigir una clave |
+| PUT | `/profiles/{id}/renew-mercacount` | Actualiza una sesión corta existente al volver a autorizar. |
 | PUT | `/profiles/{id}/mercadona` | Valida y guarda una sesión dedicada con `refreshToken` y `deviceId` opcional, sin exigir una clave |
 | DELETE | `/profiles/{id}/mercacount` o `/profiles/{id}/mercadona` | Elimina solo la sesión elegida e invalida la propuesta, sin exigir ni revocar una clave |
 | DELETE | `/profiles/{id}` | Desconecta todo: revoca la clave y elimina ambas sesiones y la propuesta pendiente |
@@ -163,6 +164,8 @@ Las altas de sesión de MercaCount con `If-None-Match: *` rechazan con 409 la su
 
 ### Permisos de la primera conexión
 
+Los clientes públicos reciben un token de renovación que se sustituye en cada canje y caduca a los 90 días del último canje. El acceso dura diez minutos. Las conexiones anteriores sin token de renovación requieren volver a autorizar una vez. La sesión interna de MercaCount tiene su propio plazo renovable de 90 días. Mercadona gestiona sus propios vencimientos.
+
 El recurso MCP anuncia en sus metadatos y en el primer 401 únicamente los permisos de listas. Con la edición activa pide `lists:read lists:write`. La web preselecciona ambos y permite desmarcar la edición. Spring usa ese mismo valor si el cliente omite `scope` y respeta las solicitudes explícitas de solo lectura. Las autorizaciones existentes conservan sus permisos hasta que se renueven con el consentimiento del usuario.
 
 El emisor OAuth sigue publicando todos los permisos disponibles. Si se intenta usar Mercadona sin vincularla, el Worker indica dónde hacerlo. Con la tienda vinculada, la herramienta solicita los permisos de carrito que necesita junto con los ya concedidos. El usuario elige los permisos de carrito en la web. Cada cambio de lista o carrito sigue requiriendo la revisión de la propuesta.
@@ -187,7 +190,7 @@ Antes de publicar, comprueba el inicio de sesión desde ambos asistentes en un e
 Publica Spring con la migración V7, la web y el Worker con la escritura desactivada. Para el piloto configura los usuarios en `MCP_OAUTH_PILOT_IDS`. Con OAuth activo, habilita `MCP_LIST_WRITE_ENABLED=true` en Spring y `LIST_WRITE_ENABLED=true` en el Worker. Conserva los valores existentes de OAuth y carrito al desplegar. La edición requiere un consentimiento explícito para `lists:read` y `lists:write`. El Worker usa el canal privado de perfil para comprobar el interruptor al aplicar. Las claves personales y el servidor local solo acceden a la lectura de listas.
 
 1. Identifica la lista por ID. Busca los productos de la zona y consulta los artículos. Agrupa ingredientes compatibles, ajusta las raciones y pregunta por formatos desconocidos. El precio de referencia no garantiza el contenido neto.
-2. Usa `mercacount_preparar_cambios` con `listId`, `operationId`, de 1 a 50 entradas en `changes` y las omisiones autorizadas en `skipped`. Usa `add` para sumar y `ensure` para cubrir un mínimo de envases por `productId`. Para `set` y `remove` indica el `itemId` exacto. Solo `remove` omite `quantity`. Para recetas muestra la cantidad original en `recipeAmount`. Una línea recurrente exige permiso para una compra puntual independiente con `separate: true`.
+2. Usa `mercacount_preparar_cambios` con `listId`, `operationId`, de 1 a 50 entradas en `changes` y las omisiones autorizadas en `skipped`. Usa `add` para sumar y `ensure` para cubrir un mínimo de envases por `productId`. En ambas operaciones el reparto incluye a todos los miembros de la lista. Usa `onlyMe: true` únicamente si el usuario pide el artículo para sí. Si cambia el reparto, se crea otra línea. Para `set` y `remove` indica el `itemId` exacto. Solo `remove` omite `quantity`. Para recetas muestra la cantidad original en `recipeAmount`. Una línea recurrente exige permiso para una compra puntual independiente con `separate: true`.
 3. Reutiliza el identificador de operación solo en reintentos idénticos. Comparte `reviewUrl` si hay cambios. La propuesta dura hasta cinco minutos y se resuelve en la web. Consulta `mercacount_estado_cambios` con `proposalId`. Si hay conflicto vuelve a leer antes de preparar otra propuesta. La exportación al carrito requiere su propio proceso.
 
 Para revertir, deshabilita primero la escritura de listas en Spring y después en el Worker. Antes de reactivar, espera cinco minutos para que caduquen todas las solicitudes pendientes. La limpieza elimina las propuestas un día después del vencimiento. Revocar la autorización las elimina de inmediato.

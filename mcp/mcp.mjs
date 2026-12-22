@@ -53,13 +53,14 @@ export function createServer({ source, shop, previews }, { oauthScopes, advertis
   if (listChanges) {
     const id = z.int().positive();
     tool('mercacount_preparar_cambios',
-      'Solo si se pide editar. Elige lista por ID, pregunta por homónimos. Para recetas ajusta raciones, agrupa antes de redondear a envases, convierte solo unidades equivalentes y usa ensure. Pregunta en bloque por tamaños desconocidos, restricciones y dudas antes de preparar. Omite solo con permiso o si ya lo tienen en casa. Muestra cambios, cubiertos y omisiones, comparte reviewUrl para aplicar en MercaCount. Vuelve a leer antes de exportar por separado.',
+      'Solo si se pide editar. Añade para todos por defecto. Usa onlyMe únicamente si el usuario indica que es solo para él. Elige lista por ID, pregunta por homónimos. Para recetas ajusta raciones, agrupa antes de redondear a envases, convierte solo unidades equivalentes y usa ensure. Pregunta en bloque por tamaños desconocidos, restricciones y dudas antes de preparar. Omite solo con permiso o si ya lo tienen en casa. Muestra cambios, cubiertos y omisiones, comparte reviewUrl para aplicar en MercaCount. Vuelve a leer antes de exportar por separado.',
       { ...listInput, operationId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).describe('Identificador único, repetir solo para reintentos idénticos'),
         changes: z.array(z.strictObject({
           op: z.enum(['add', 'ensure', 'set', 'remove']).describe('add suma, ensure cubre un mínimo, set fija y remove elimina'),
           productId: id.optional().describe('Solo add y ensure'), itemId: id.optional().describe('Solo set y remove'),
           quantity: id.optional().describe('Envases enteros, obligatorio excepto en remove'),
           recipeAmount: z.string().max(100).optional().describe('Cantidad de la receta, por ejemplo 600 g'),
+          onlyMe: z.boolean().optional().describe('Solo add y ensure. Por defecto se reparte entre todos los miembros. true solo si se pide expresamente para uno mismo.'),
           separate: z.boolean().optional().describe('Solo con permiso para separar una compra puntual de una recurrente'),
         })).min(1).max(50), skipped: z.array(z.string().trim().min(1).max(160)).max(50).optional() },
       input => listChanges(input), false);
