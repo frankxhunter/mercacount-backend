@@ -131,7 +131,7 @@ public class AuthControllerImpl implements AuthController {
             User user = userService.findByEmail(email)
                     .orElseThrow(() -> new IllegalArgumentException("User not found"));
 
-            refreshTokenService.getValidRefreshToken(refreshToken, user);
+            var session = refreshTokenService.getValidRefreshToken(refreshToken, user);
 
             String accessToken = jwtService.generateAccessToken(userDetails);
             String rotatedRefreshToken = refreshTokenService.rotateRefreshToken(refreshToken, user);
@@ -143,7 +143,7 @@ public class AuthControllerImpl implements AuthController {
                             rotatedRefreshToken,
                             "Bearer",
                             jwtService.getAccessExpirationMs(),
-                            jwtService.getRefreshExpirationMs(),
+                            refreshTokenService.lifetimeMs(session),
                             email
                     ));
         } catch (IllegalArgumentException | UsernameNotFoundException ex) {

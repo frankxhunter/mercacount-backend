@@ -42,7 +42,7 @@ class McpProfileControllerTest {
     void setup() throws Exception {
         user.setId(42);
         when(users.get(principal)).thenReturn(user);
-        when(tokens.createRefreshToken(user)).thenReturn("isolated-session");
+        when(tokens.createMcpRefreshToken(user)).thenReturn("isolated-session");
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             String method = exchange.getRequestMethod();

@@ -39,14 +39,18 @@ class ListPlanTest {
         line.setQuantity(2);
         line.setState(Item.STATE_ACTIVE);
         line.setKind(Item.KIND_ONCE);
-        line.setParticipantIds(List.of(1L));
+        line.setParticipantIds(List.of(1L, 2L));
         when(items.findAllByListIdOrderByCreatedAtDescIdDesc(1L)).thenReturn(List.of(line));
     }
 
     private ListPlan.Preview plan(String op, boolean separate) {
+        return plan(op, separate, false);
+    }
+
+    private ListPlan.Preview plan(String op, boolean separate, boolean onlyMe) {
         boolean exact = op.equals("set") || op.equals("remove");
         var change = new ListPlan.Change(op, exact ? null : 5L, exact ? 3L : null,
-                op.equals("remove") ? null : 3, separate, null);
+                op.equals("remove") ? null : 3, separate, null, onlyMe);
         return planner.calculate(user, new ListPlan.Request(1, "test", List.of(change), null));
     }
 
@@ -60,9 +64,31 @@ class ListPlanTest {
 
     @Test void explicitSelectionPreservesSharedParticipants() {
         line.setParticipantIds(List.of(1L, 2L));
-        assertEquals(422, assertThrows(ListProposals.Failure.class, () -> plan("add", false)).status);
+        assertEquals(5, plan("add", false).changes().getFirst().quantity());
         assertEquals(List.of("Tú", "Ana"), plan("set", false).changes().getFirst().participants());
         assertEquals(0, plan("remove", false).changes().getFirst().quantity());
+    }
+
+    @Test void newLinesAreSharedUnlessExplicitlyPersonal() {
+        when(items.findAllByListIdOrderByCreatedAtDescIdDesc(1L)).thenReturn(List.of());
+        for (String op : List.of("add", "ensure")) {
+            assertEquals(List.of(1L, 2L), plan(op, false).changes().getFirst().participantIds());
+            assertEquals(List.of(1L), plan(op, false, true).changes().getFirst().participantIds());
+        }
+    }
+
+    @Test void distinctSplitsStaySeparateAndParticipantOrderDoesNotMatter() {
+        line.setParticipantIds(List.of(2L, 1L));
+        assertEquals(5, plan("add", false).changes().getFirst().quantity());
+        var personal = plan("ensure", false, true).changes().getFirst();
+        assertNull(personal.itemId());
+        assertEquals(List.of(1L), personal.participantIds());
+        line.setParticipantIds(List.of(1L));
+        var shared = plan("add", false).changes().getFirst();
+        assertNull(shared.itemId());
+        assertEquals(List.of(1L, 2L), shared.participantIds());
+        assertEquals(5, plan("add", false, true).changes().getFirst().quantity());
+        assertThrows(ListProposals.Failure.class, () -> plan("set", false, true));
     }
 
     @Test void scheduledItemsAreNeverUpdatedOrCountedAsOneTimePurchases() {
@@ -70,6 +96,7 @@ class ListPlanTest {
         line.setState(Item.STATE_SCHEDULED);
         for (String op : List.of("add", "ensure", "set", "remove"))
             assertThrows(ListProposals.Failure.class, () -> plan(op, false));
+        assertThrows(ListProposals.Failure.class, () -> plan("add", false, true));
         var independent = plan("ensure", true).changes().getFirst();
         assertNull(independent.itemId());
         assertEquals(0, independent.current());

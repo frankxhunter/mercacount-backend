@@ -51,7 +51,7 @@ INSERT INTO shopping_lists(name,created_by,created_at) VALUES('Familia',1,now())
 INSERT INTO list_members(list_id,user_id,joined_at) VALUES(1,1,now()),(1,2,now());
 INSERT INTO items(list_id,product_id,quantity,kind,state,added_by,created_at)
 VALUES(1,1,1,'once','active',1,now()),(1,2,1,'once','active',1,now());
-INSERT INTO item_participants VALUES(1,1),(2,1);
+INSERT INTO item_participants VALUES(1,1),(2,1),(1,2),(2,2);
 SQL
 cd mcp
 node integration/oauth.mjs

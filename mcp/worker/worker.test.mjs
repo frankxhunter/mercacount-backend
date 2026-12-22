@@ -63,7 +63,8 @@ function providers() {
       const next = service + '-' + user + '-' + (Number(n) + 1);
       const token = 'access-' + next;
       issued.set('Bearer ' + token, user);
-      return Response.json(mc ? { token, refreshToken: next } :
+      const legacy = 'header.' + Buffer.from(JSON.stringify({ exp: Date.now() / 1000 + 86400 })).toString('base64url') + '.sig';
+      return Response.json(mc ? { token, refreshToken: user === 'legacy' ? legacy : next } :
         { access_token: token, refresh_token: next, customer_id: user });
     }
     const header = request.headers.get('authorization');
@@ -325,6 +326,17 @@ async function bootstrapProfile(f, root, seed = 0) {
   });
   return key;
 }
+
+test('Solo se puede renovar una sesión corta existente al autorizar', async t => {
+  const f = await fixture(t);
+  const root = '/profiles/12';
+  const renew = () => linkSession(f, root, 'renew-mercacount', 'mc-alice-0');
+  assert.equal((await renew()).status, 409);
+  await linkSession(f, root, 'mercacount', 'mc-legacy-0');
+  assert.equal((await (await f.call(root, profile, 'GET')).json()).renewMercaCount, true);
+  await profileReply(await renew(), { ...emptyProfile, mercacount: true });
+  assert.equal((await renew()).status, 409);
+});
 
 test('Perfil vincula y desvincula cada proveedor sin una clave activa', async t => {
   const f = await fixture(t);

@@ -25,6 +25,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
+import org.springframework.security.crypto.keygen.Base64StringKeyGenerator;
+import com.mercacount.services.McpGrants;
 import java.util.*;
 
 @Configuration
@@ -68,17 +71,18 @@ public class McpOAuthConfig {
                 throw new IllegalArgumentException("Invalid redirect URI");
             var builder = RegisteredClient.withId(c.id).clientId(c.id).clientName(c.name).redirectUri(c.redirectUri)
                     .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                    .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
                     .clientSettings(ClientSettings.builder().requireProofKey(true).build())
                     .tokenSettings(TokenSettings.builder().accessTokenFormat(OAuth2TokenFormat.REFERENCE)
                             .authorizationCodeTimeToLive(Duration.ofMinutes(1)).accessTokenTimeToLive(Duration.ofMinutes(10))
-                            .refreshTokenTimeToLive(Duration.ofDays(30)).reuseRefreshTokens(false).build())
+                            .refreshTokenTimeToLive(McpGrants.SESSION_TTL).reuseRefreshTokens(false).build())
                     .scope("lists:read").scope("cart:read");
             if (write) builder.scope("cart:write");
             if (listWrite) builder.scope("lists:write");
             if (c.secret != null) {
                 if (c.secret.length() < 16 || c.secret.equals(secret)) throw new IllegalArgumentException("Invalid client secret");
                 builder.clientSecret(encode(c.secret)).clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
-                        .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN).scope("offline_access");
+                        .scope("offline_access");
                 confidential = true;
                 methods.add("client_secret_basic");
             } else {
@@ -107,14 +111,23 @@ public class McpOAuthConfig {
             RegisteredClientRepository clients, org.springframework.transaction.PlatformTransactionManager tm) throws Exception {
         var tx = new TransactionTemplate(tm);
         var config = OAuth2AuthorizationServerConfigurer.authorizationServer();
-        var refresh = new OAuth2RefreshTokenGenerator();
-        OAuth2TokenGenerator<OAuth2RefreshToken> offline = context ->
-                context.getAuthorizedScopes().contains("offline_access") ? refresh.generate(context) : null;
+        var publicRefresh = new PublicRefreshClient(clients, store, tx);
+        var keys = new Base64StringKeyGenerator(Base64.getUrlEncoder().withoutPadding(), 96);
+        OAuth2TokenGenerator<OAuth2RefreshToken> rotating = context -> {
+            if (!OAuth2TokenType.REFRESH_TOKEN.equals(context.getTokenType())) return null;
+            var client = context.getRegisteredClient();
+            if (!client.getClientAuthenticationMethods().contains(ClientAuthenticationMethod.NONE)
+                    && !context.getAuthorizedScopes().contains("offline_access")) return null;
+            var now = Instant.now();
+            return new OAuth2RefreshToken(keys.generateKey(), now, now.plus(client.getTokenSettings().getRefreshTokenTimeToLive()));
+        };
         return http.securityMatcher("/oauth2/token", "/oauth2/introspect", "/oauth2/revoke")
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(csrf -> csrf.disable()).authorizeHttpRequests(r -> r.anyRequest().authenticated())
                 .with(config, server -> server.authorizationService(store)
-                        .tokenGenerator(new DelegatingOAuth2TokenGenerator(new OAuth2AccessTokenGenerator(), offline))
+                        .tokenGenerator(new DelegatingOAuth2TokenGenerator(new OAuth2AccessTokenGenerator(), rotating))
+                        .clientAuthentication(client -> client.authenticationConverter(publicRefresh)
+                                .authenticationProvider(publicRefresh))
                         .tokenEndpoint(endpoint -> endpoint
                             .accessTokenRequestConverters(converters -> converters.removeIf(c ->
                                     !(c instanceof OAuth2AuthorizationCodeAuthenticationConverter ||
@@ -138,10 +151,16 @@ public class McpOAuthConfig {
         return new AuthenticationProvider() {
             public boolean supports(Class<?> type) { return provider.supports(type); }
             public Authentication authenticate(Authentication auth) {
-                if (auth instanceof OAuth2AuthorizationGrantAuthenticationToken grant &&
-                        !RESOURCE.equals(grant.getAdditionalParameters().get("resource")))
-                    throw new OAuth2AuthenticationException("invalid_target");
+                if (auth instanceof OAuth2AuthorizationGrantAuthenticationToken grant) {
+                    // Al renovar se puede omitir el recurso y conservar la audiencia original.
+                    var resource = grant.getAdditionalParameters().get("resource");
+                    if (!(resource == null && auth instanceof OAuth2RefreshTokenAuthenticationToken)
+                            && !RESOURCE.equals(resource))
+                        throw new OAuth2AuthenticationException("invalid_target");
+                }
                 if (auth instanceof OAuth2RefreshTokenAuthenticationToken refresh &&
+                        refresh.getPrincipal() instanceof OAuth2ClientAuthenticationToken client &&
+                        !ClientAuthenticationMethod.NONE.equals(client.getClientAuthenticationMethod()) &&
                         !refresh.getScopes().isEmpty() && !refresh.getScopes().contains("offline_access"))
                     throw new OAuth2AuthenticationException("invalid_scope");
                 Object result = tx.execute(status -> {

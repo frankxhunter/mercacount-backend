@@ -85,7 +85,7 @@ public class McpConsent {
         data.put("authorization_response_iss_parameter_supported", true);
         data.put("client_id_metadata_document_supported", options.cimd);
         data.put("response_types_supported", List.of("code"));
-        data.put("grant_types_supported", options.confidential ? List.of("authorization_code","refresh_token") : List.of("authorization_code"));
+        data.put("grant_types_supported", List.of("authorization_code", "refresh_token"));
         data.put("code_challenge_methods_supported", List.of("S256"));
         data.put("token_endpoint_auth_methods_supported", options.methods);
         data.put("scopes_supported", scopes);

@@ -27,7 +27,7 @@ public class ListPlan {
     }
     record Change(@NotNull @Pattern(regexp="add|ensure|set|remove") String op,
                   @Positive Long productId, @Positive Long itemId, @Positive Integer quantity,
-                  boolean separate, @Size(max=100) String recipeAmount) {}
+                  boolean separate, @Size(max=100) String recipeAmount, boolean onlyMe) {}
     record Line(String op, Long itemId, long productId, String name, String packaging, int current, int quantity,
                 List<Long> participantIds, List<String> participants, String recipeAmount, int unitPriceCents, boolean separate) {}
     record Preview(String listName, List<Line> changes, List<Line> covered, List<String> skipped,
@@ -44,6 +44,8 @@ public class ListPlan {
             labels.put(person.getId(), person.getId() == user.getId() ? "Tú" :
                     name == null || name.isBlank() ? "Miembro #" + person.getId() : name);
         }
+        var everyone = labels.keySet().stream().sorted().toList();
+        if (!labels.containsKey(user.getId())) throw new ListProposals.Failure(409);
         var changes = new ArrayList<Line>();
         var covered = new ArrayList<Line>();
         var touched = new HashSet<Long>();
@@ -52,21 +54,25 @@ public class ListPlan {
         for (Change c : request.changes) {
             boolean byProduct = c.op.equals("add") || c.op.equals("ensure");
             if (byProduct != (c.productId != null) || byProduct == (c.itemId != null)
-                    || c.op.equals("remove") != (c.quantity == null) || (!byProduct && c.separate))
+                    || c.op.equals("remove") != (c.quantity == null) || (!byProduct && (c.separate || c.onlyMe)))
                 throw new ListProposals.Failure(400);
+            var requested = c.onlyMe ? List.of(user.getId()) : everyone;
             ItemResponse target = null;
             long product;
             if (byProduct) {
                 product = c.productId;
                 var matches = all.stream().filter(i -> i.product().id().equals(c.productId)).toList();
-                if (c.separate && matches.stream().noneMatch(i -> Item.KIND_RECURRING.equals(i.kind())))
+                boolean recurring = matches.stream().anyMatch(i -> Item.KIND_RECURRING.equals(i.kind()));
+                if (c.separate && !recurring)
                     throw new ListProposals.Failure(400);
-                var compatible = matches.stream().filter(i -> !c.separate || !Item.KIND_RECURRING.equals(i.kind())).toList();
-                if (compatible.size() > 1) throw new ListProposals.Failure(422);
-                if (!compatible.isEmpty()) {
-                    target = compatible.getFirst();
-                    if (!target.participantIds().equals(List.of(user.getId()))) throw new ListProposals.Failure(422);
-                }
+                // Una línea personal y otra compartida pueden tener el mismo producto.
+                // Solo sumar envases cuando coinciden todos los participantes.
+                var compatible = matches.stream()
+                        .filter(i -> !c.separate || !Item.KIND_RECURRING.equals(i.kind()))
+                        .filter(i -> i.participantIds().stream().sorted().toList().equals(requested))
+                        .toList();
+                if (compatible.size() > 1 || (recurring && !c.separate && compatible.isEmpty())) throw new ListProposals.Failure(422);
+                if (!compatible.isEmpty()) target = compatible.getFirst();
             } else {
                 target = all.stream().filter(i -> i.id().equals(c.itemId)).findFirst()
                         .orElseThrow(() -> new ListProposals.Failure(409));
@@ -86,7 +92,7 @@ public class ListPlan {
                 default -> throw new ListProposals.Failure(400);
             };
             if (after > Integer.MAX_VALUE) throw new ListProposals.Failure(400);
-            var participants = target == null ? List.of(user.getId()) : target.participantIds();
+            var participants = target == null ? requested : target.participantIds();
             if (participants.isEmpty() || !labels.keySet().containsAll(participants))
                 throw new ListProposals.Failure(409);
             var line = new Line(c.op, target == null ? null : target.id(), product, p.getName(), p.getPackaging(),

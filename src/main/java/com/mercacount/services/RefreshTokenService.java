@@ -23,14 +23,29 @@ public class RefreshTokenService {
 
     @Transactional
     public String createRefreshToken(User user) {
+        return issue(user, false);
+    }
+
+    @Transactional
+    public String createMcpRefreshToken(User user) {
+        return issue(user, true);
+    }
+
+    // El identificador se genera en el servidor y se valida contra el JWT firmado y la BD.
+    public long lifetimeMs(RefreshToken session) {
+        return session.getTokenId().startsWith("mcp-") ? McpGrants.SESSION_TTL.toMillis() : jwtService.getRefreshExpirationMs();
+    }
+
+    private String issue(User user, boolean mcp) {
         RefreshToken refreshToken = new RefreshToken();
-        refreshToken.setTokenId(UUID.randomUUID().toString());
+        refreshToken.setTokenId((mcp ? "mcp-" : "") + UUID.randomUUID());
+        long ttlMs = lifetimeMs(refreshToken);
         refreshToken.setUser(user);
-        refreshToken.setExpiresAt(LocalDateTime.now().plus(Duration.ofMillis(jwtService.getRefreshExpirationMs())));
+        refreshToken.setExpiresAt(LocalDateTime.now().plus(Duration.ofMillis(ttlMs)));
         refreshToken.setRevoked(false);
 
         refreshTokenRepository.save(refreshToken);
-        return jwtService.generateRefreshToken(user.getEmail(), refreshToken.getTokenId());
+        return jwtService.generateRefreshToken(user.getEmail(), refreshToken.getTokenId(), ttlMs);
     }
 
     @Transactional
@@ -48,7 +63,7 @@ public class RefreshTokenService {
         currentToken.setRevoked(true);
         refreshTokenRepository.save(currentToken);
 
-        return createRefreshToken(user);
+        return issue(user, currentToken.getTokenId().startsWith("mcp-"));
     }
 
     @Transactional

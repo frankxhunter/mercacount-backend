@@ -126,9 +126,13 @@ public class McpProfileService {
         if (create && current.active()) throw new Failure(409);
         if (current.mercacount())
             return create ? send(user, HttpMethod.POST, "/key", null) : current;
-        String bootstrap = tokens.createRefreshToken(user);
+        return bootstrap(user, create ? "/key" : "/mercacount");
+    }
+
+    private Status bootstrap(User user, String path) {
+        String bootstrap = tokens.createMcpRefreshToken(user);
         try {
-            return send(user, create ? HttpMethod.POST : HttpMethod.PUT, create ? "/key" : "/mercacount",
+            return send(user, path.equals("/key") ? HttpMethod.POST : HttpMethod.PUT, path,
                     Map.of("refreshToken", bootstrap));
         } catch (RuntimeException e) {
             tokens.revokeRefreshToken(bootstrap);
@@ -138,7 +142,10 @@ public class McpProfileService {
 
     public void ensureMercaCount(User user) {
         try {
-            linkMercaCount(user, false);
+            JsonNode profile = request(user, HttpMethod.GET, "", null, JsonNode.class);
+            if (!profile.path("mercacount").isBoolean()) throw new Failure(502);
+            if (!profile.get("mercacount").asBoolean()) bootstrap(user, "/mercacount");
+            else if (profile.path("renewMercaCount").asBoolean()) bootstrap(user, "/renew-mercacount");
         } catch (Failure e) {
             if (e.status != 409 || !status(user).mercacount()) throw e;
         }

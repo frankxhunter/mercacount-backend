@@ -58,9 +58,9 @@ public class JwtService {
         return buildToken(header, payload);
     }
 
-    public String generateRefreshToken(String username, String tokenId) {
+    public String generateRefreshToken(String username, String tokenId, long ttlMs) {
         Instant now = Instant.now();
-        Instant expiration = now.plusMillis(refreshExpirationMs);
+        Instant expiration = now.plusMillis(ttlMs);
 
         Map<String, Object> header = Map.of(
                 "alg", "HS256",
