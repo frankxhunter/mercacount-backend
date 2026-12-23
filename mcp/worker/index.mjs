@@ -322,6 +322,7 @@ async function listRequest(env, token, input) {
     503: 'Catálogo en sincronización. Inténtalo en unos minutos.',
   })[response.status] || 'No se pudo consultar la propuesta.');
   const result = await response.json();
+  if (result.status !== 'pending') delete result.expiresAt;
   if (result.status === 'covered') result.message = 'Lista ya cubierta';
   for (const line of [...result.changes, ...result.covered]) {
     line.participantCount = line.participantIds.length;
