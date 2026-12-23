@@ -177,6 +177,12 @@ async function main() {
       { op: 'ensure', productId: 3, quantity: 1, recipeAmount: '12 placas' },
     ] };
     const plan = await prepare(recipe);
+    const applied = result => {
+      assert.equal(result.status, 'applied');
+      assert.ok(!('reviewUrl' in result));
+      assert.ok(!('expiresAt' in result));
+    };
+    applied(plan);
     assert.equal(plan.covered.length, 1);
     assert.equal(plan.additionalCents, 270);
     assert.equal(plan.changes.length, 2);
@@ -188,9 +194,7 @@ async function main() {
     const second = await (await req('/api/auth/login', post({ email: 'other@example.test', password: 'Testing-1abc' }))).json();
     assert.equal((await fetch(api + path, { headers: { Authorization: 'Bearer ' + second.token } })).status, 404);
     const decide = async (id, approved = true) => (await req('/api/me/mcp/list-proposals/' + id, post({ approved }, headers))).json();
-    const results = await Promise.all([decide(plan.proposalId), decide(plan.proposalId)]);
-    assert(results.every(p => p.status === 'applied'));
-    assert.equal((await lookup(plan.proposalId)).status, 'applied');
+    applied(await lookup(plan.proposalId));
     assert.equal((await prepare({ ...recipe, operationId: 'again' })).status, 'covered');
     const readItems = async () => (await rpc(tokens[0], 200, 'mercacount_articulos', { listId: 1 })).items;
     const lines = await readItems();
@@ -200,28 +204,42 @@ async function main() {
       { op: 'set', itemId: 2, quantity: 3 }, { op: 'remove', itemId: pasta.itemId },
     ] };
     const edit = await prepare(change);
+    assert.equal(edit.status, 'pending');
+    assert.ok(edit.reviewUrl.endsWith('/' + edit.proposalId));
+    assert.equal((await readItems()).length, 3);
     const stale = await prepare({ ...change, operationId: 'stale' });
-    assert.equal((await decide(edit.proposalId)).status, 'applied');
+    const results = await Promise.all([decide(edit.proposalId), decide(edit.proposalId)]);
+    assert(results.every(p => p.status === 'applied'));
     assert.equal((await decide(stale.proposalId)).status, 'conflict');
     assert.equal((await readItems()).length, 2);
-    const add = { listId: 1, operationId: 'sum', changes: [{ op: 'add', productId: 1, quantity: 2 }] };
-    assert.equal((await decide((await prepare(add)).proposalId, false)).status, 'cancelled');
-    const personal = await prepare({ ...add, operationId: 'private', changes: [{ ...add.changes[0], onlyMe: true }] });
+    const add = { listId: 1, operationId: 'private', changes: [{ op: 'add', productId: 1, quantity: 2, onlyMe: true }] };
+    const set = { listId: 1, operationId: 'quantity', changes: [{ op: 'set', itemId: 1, quantity: 2 }] };
+    assert.equal((await decide((await prepare(set)).proposalId, false)).status, 'cancelled');
+    const personal = await prepare(add);
     assert.equal(personal.changes[0].participantCount, 1);
     assert.equal(personal.changes[0].current, 0);
-    assert.equal((await decide(personal.proposalId)).status, 'applied');
+    applied(personal);
+    applied(await prepare(add));
     const milk = (await (await req('/api/lists/1/items', { headers })).json()).filter(i => i.product.id === 1);
     assert.equal(milk.length, 2);
     assert.deepEqual(milk.find(i => i.quantity === 2).participantIds, [1]);
     assert.deepEqual(milk.find(i => i.quantity === 1).participantIds.sort(), [1,2]);
-    const pending = await prepare({ ...add, operationId: 'pending' });
+    const remove = { listId: 1, operationId: 'remove', changes: [
+      { op: 'remove', itemId: milk.find(i => i.quantity === 2).id },
+    ] };
+    applied(await prepare(remove));
+    applied(await prepare(remove));
+    const remainingMilk = (await readItems()).filter(i => i.productId === 1);
+    assert.equal(remainingMilk.length, 1);
+    assert.equal(remainingMilk[0].quantity, 1);
+    const pending = await prepare({ ...set, operationId: 'pending' });
     const first = profile.applications.find((a) => a.clientName === 'ChatGPT');
     await req('/api/me/mcp/applications/' + first.id, { method: 'DELETE', headers });
     assert.equal((await fetch(api + '/api/me/mcp/list-proposals/' + pending.proposalId, post({ approved: true }, headers))).status, 404);
     await rpc(tokens[0], 401);
     await rpc(tokens[1]);
     await rpc(key);
-    const remaining = await rpc(tokens[1], 200, 'mercacount_preparar_cambios', add);
+    const remaining = await rpc(tokens[1], 200, 'mercacount_preparar_cambios', set);
     await req('/api/lists/1/leave', post({}, headers));
     assert.equal((await fetch(api + '/api/me/mcp/list-proposals/' + remaining.proposalId, post({ approved: true }, headers))).status, 404);
     const afterLeave = await (await req('/api/lists/1/items', { headers: { Authorization: 'Bearer ' + second.token } })).json();

@@ -1,5 +1,6 @@
 package com.mercacount.oauth;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mercacount.dto.ItemDtos.*;
@@ -25,6 +26,8 @@ import static com.mercacount.oauth.ListPlan.*;
 @Service
 @RequiredArgsConstructor
 public class ListProposals {
+    private static final Set<String> DIRECT_OPERATIONS = Set.of("add", "ensure", "remove");
+
     private final McpAuthorizationStore grants;
     private final RegisteredClientRepository clients;
     private final McpOAuthConfig options;
@@ -41,7 +44,9 @@ public class ListProposals {
         Failure(int status) { this.status = status; }
     }
 
-    record Result(String proposalId, String status, String reviewUrl, String expiresAt, String clientName,
+    record Result(String proposalId, String status,
+                  @JsonInclude(JsonInclude.Include.NON_NULL) String reviewUrl,
+                  String expiresAt, String clientName,
                   long listId, String listName, List<Line> changes, List<Line> covered, List<String> skipped,
                   long additionalCents, boolean partialEstimate) {}
     record Row(String id, String grant, String request, String preview, long expiry, String status) {}
@@ -106,9 +111,18 @@ public class ListProposals {
             return result(row, grant, row.status);
         }
         var preview = planner.calculate(user, request);
-        long expiry = Math.min(McpAuthorizationStore.now()+300, grant.getAccessToken().getToken().getExpiresAt().getEpochSecond());
-        var row = new Row(UUID.randomUUID().toString(), grant.getId(), input, encode(preview), expiry,
-                preview.changes().isEmpty() ? "covered" : "pending");
+        long expiry = Math.min(McpAuthorizationStore.now() + 300, grant.getAccessToken().getToken().getExpiresAt().getEpochSecond());
+        String status;
+        if (preview.changes().isEmpty()) {
+            status = "covered";
+        } else if (request.changes().stream().allMatch(change -> DIRECT_OPERATIONS.contains(change.op()))) {
+            apply(user, request.listId(), preview);
+            status = "applied";
+        } else {
+            // Si alguna operación necesita revisión, se espera para aplicar el lote completo.
+            status = "pending";
+        }
+        var row = new Row(UUID.randomUUID().toString(), grant.getId(), input, encode(preview), expiry, status);
         db.update("""
                 insert into mcp_list_proposal(id,owner_id,grant_id,list_id,operation_id,request_data,preview,expires_at,status)
                 values(?,?,?,?,?,?,?,?,?)
