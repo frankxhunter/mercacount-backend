@@ -160,7 +160,7 @@ Máximo 512 caracteres. Solo lo guarda; aún no se envían notificaciones.
 | `PATCH /api/lists/{id}` | Cuerpo con `name` y/o `defaultStore` (opcionales; 1–60 y 1–30; en blanco → `400`). Cualquier miembro puede. Devuelve `ListResponse` |
 | `DELETE /api/lists/{id}` | `204`. Solo el creador; otro miembro recibe `403` `Only the creator can delete the list` |
 
-`defaultStore` es por ahora solo informativo: el catálogo siempre es el de Mercadona.
+`defaultStore` admite `mercadona` (por defecto), `lidl` o `both`. La API rechaza con `400` añadir un artículo de otra tienda o limitar una lista que contiene artículos incompatibles, también si están programados. Cada línea del historial conserva su `store`. La exportación a Mercadona solo incluye sus artículos activos.
 
 ## 6. Miembros
 
@@ -194,22 +194,30 @@ Todos los miembros ven el email de los demás. Usa `displayName ?? email` para m
 
 ## 8. Catálogo (`/api/catalog`)
 
-El catálogo depende del **código postal del usuario** (almacén de Mercadona). Flujo recomendado:
+La búsqueda acepta `store=mercadona` (por defecto), `store=lidl` o `store=both`. En listas mixtas se puede filtrar por una tienda. Los resultados se ordenan y paginan en conjunto.
+
+Lidl consulta el directorio de tiendas de Lidl Plus y selecciona una tienda con el mismo código postal. Si varias coinciden se usa la primera por identificador. Sin coincidencia se usa Cuenca (ES0573) como referencia. El resultado devuelve el nombre de la tienda en `lidlStore`. Es una referencia de precios y existencias de la última consulta. No garantiza disponibilidad en otra sucursal.
+
+El catálogo de Lidl se carga por tienda desde el buscador de Lidl Plus. Se consultan familias de productos y las marcas descubiertas, se fusionan por identificador y se comprueba la imagen oficial. Solo se importan fichas con precio positivo, imagen real y existencias disponibles o bajas. Se guarda el precio del envase y, cuando existe, el precio de referencia. El servicio limita cada consulta a 40 resultados. Para completar referencias que faltan, se consulta también el término solicitado en la primera página cuando no hay coincidencias de Lidl (3–100 caracteres). No se envían tu identidad, tus listas ni el código postal a ese buscador.
+
+La primera búsqueda activa la descarga en segundo plano. Los primeros lotes se pueden consultar mientras se incorporan los restantes. La actualización se programa con `CATALOG_SYNC_CRON` (por defecto, a las 04:00 del servidor). Al iniciar se recuperan sincronizaciones interrumpidas o de hace más de 24 horas. Las referencias de Lidl caducan a las 48 horas sin actualizarse. Las compras conservan los importes registrados.
+
+Para consultas que incluyen Mercadona
 
 1. Si `GET /api/me` trae `postalCode: null`, pídelo antes de dejar buscar (`PATCH /api/me`).
-2. Busca con `GET /api/catalog/search`.
+2. Busca con `GET /api/catalog/search?store=mercadona` o `store=both`.
 3. Si responde `503` con `The catalog for your area is being downloaded...`, es la primera descarga de ese almacén: muestra
    "Preparando el catálogo de tu zona" y reintenta cada pocos segundos. Puede tardar varios minutos.
 
 `ProductResponse`:
 ```json
 {
-  "id": 123, "externalId": "4241", "name": "Aceite de oliva 0,4º Hacendado", "packaging": "Garrafa", "category": "Aceite",
+  "id": 123, "store": "mercadona", "externalId": "4241", "name": "Aceite de oliva 0,4º Hacendado", "packaging": "Garrafa", "category": "Aceite",
   "unitPriceCents": 945, "referencePriceCents": 945, "referenceFormat": "L", "imageUrl": "https://..."
 }
 ```
 `packaging`, `category`, `referencePriceCents`, `referenceFormat` e `imageUrl` pueden ser `null`.
-El `id` es el identificador propio de MercaCount (el que se usará al añadir artículos); `externalId` es el de Mercadona.
+El `id` es el identificador propio de MercaCount (el que se usará al añadir artículos); `externalId` identifica el producto dentro de su tienda. Lidl usa el prefijo `lidl-`.
 
 ### `GET /api/catalog/search?q=leche&page=0&size=20`
 `q` es opcional (sin él devuelve todo el catálogo ordenado por nombre). La búsqueda ignora mayúsculas y acentos y busca la
@@ -278,7 +286,7 @@ Pasa un recurrente programado a la lista ahora.
 ```json
 { "paidBy": 3, "shippingCents": 250, "lines": [{ "itemId": 1, "quantity": 2 }] }
 ```
-El backend recalcula precios. Las líneas puntuales se borran de la lista; las recurrentes se reprograman desde ahora.
+El backend recalcula precios. Para líneas de Lidl se admite `unitPriceCents` positivo por unidad en el cuerpo de cada línea. Es obligatorio si no hay precio vigente y solo se aplica al pedido. Las líneas puntuales se borran de la lista; las recurrentes se reprograman desde ahora.
 
 ### `GET /api/lists/{id}/balances` → 200
 ```json
@@ -304,7 +312,7 @@ export interface ShoppingList { id: number; name: string; defaultStore: string; 
 export interface Member { userId: number; email: string; displayName: string | null; joinedAt: string; }
 export interface Invitation { id: number; code: string; link: string; expiresAt: string; revoked: boolean; }
 export interface Product {
-  id: number; externalId: string; name: string; packaging: string | null; category: string | null;
+  id: number; store: 'mercadona' | 'lidl'; externalId: string; name: string; packaging: string | null; category: string | null;
   unitPriceCents: number; referencePriceCents: number | null; referenceFormat: string | null; imageUrl: string | null;
 }
 export interface ProductPage { items: Product[]; page: number; size: number; total: number; }

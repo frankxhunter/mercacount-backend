@@ -52,6 +52,26 @@ class ProductRepositorySearchTest {
     }
 
     @Test
+    void mixedSearchCombinesStoresBeforePaginationAndExcludesExpiredOffers() {
+        var lidl = em.persist(new Warehouse("lidl", "test-" + UUID.randomUUID().toString().substring(0, 12)));
+        var mercadona = em.persist(new Warehouse("mercadona", "test-" + UUID.randomUUID().toString().substring(0, 12)));
+        save(lidl, "Leche").setImageUrl("https://www.lidl.es/assets/gcp123.png");
+        save(lidl, "Leche sin foto");
+        save(lidl, "Leche sin precio").setUnitPriceCents(0);
+        Product expired = save(lidl, "Leche entera");
+        expired.setImageUrl("https://www.lidl.es/assets/gcp123.png");
+        expired.setValidUntil(Instant.EPOCH);
+        save(mercadona, "Leche desnatada");
+        em.flush();
+        var ids = List.of(lidl.getId(), mercadona.getId());
+        var first = products.searchRanked(ids, 1L, "leche", PageRequest.of(0, 1));
+        assertEquals(2, first.getTotalElements());
+        assertEquals("lidl", first.getContent().getFirst().store());
+        assertEquals("mercadona", products.searchRanked(ids, 1L, "leche", PageRequest.of(1, 1))
+                .getContent().getFirst().store());
+    }
+
+    @Test
     void personalHistoryPrecedesExactMatchesBeforePagination() {
         Warehouse warehouse = em.persist(new Warehouse("test", "milk"));
         save(warehouse, "Leche");

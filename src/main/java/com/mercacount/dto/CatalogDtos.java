@@ -11,21 +11,21 @@ public final class CatalogDtos {
 
     public record ProductResponse(Long id, String externalId, String name, String packaging, String category,
                                   int unitPriceCents, Integer referencePriceCents, String referenceFormat,
-                                  String imageUrl) {
+                                  String imageUrl, String store) {
         public static ProductResponse from(Product p) {
             return new ProductResponse(p.getId(), p.getExternalId(), p.getName(), p.getPackaging(), p.getCategory(),
-                    p.getUnitPriceCents(), p.getReferencePriceCents(), p.getReferenceFormat(), p.getImageUrl());
+                    p.getUnitPriceCents(), p.getReferencePriceCents(), p.getReferenceFormat(), p.getImageUrl(), p.getWarehouse().getStore());
         }
     }
 
     public record SearchResult(Long id, String externalId, String name, String packaging, String category,
                                int unitPriceCents, Integer referencePriceCents, String referenceFormat,
-                               String imageUrl, boolean favorite) {}
+                               String imageUrl, boolean favorite, String store) {}
 
-    public record ProductPage(List<SearchResult> items, int page, int size, long total) {
-        public static ProductPage from(Page<SearchResult> page) {
+    public record ProductPage(List<SearchResult> items, int page, int size, long total, String lidlStore) {
+        public static ProductPage from(Page<SearchResult> page, String lidlStore) {
             return new ProductPage(page.getContent(),
-                    page.getNumber(), page.getSize(), page.getTotalElements());
+                    page.getNumber(), page.getSize(), page.getTotalElements(), lidlStore);
         }
     }
 }

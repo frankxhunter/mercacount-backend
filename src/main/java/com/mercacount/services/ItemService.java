@@ -56,9 +56,15 @@ public class ItemService {
 
     @Transactional
     public ItemResponse create(Long listId, User user, CreateItemRequest request) {
-        lists.requireMembership(listId, user);
+        var list = lists.requireMembership(listId, user);
         Product product = products.findById(request.productId())
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
+
+        if ("lidl".equals(product.getWarehouse().getStore()) && (!product.isActive()
+                || product.getUnitPriceCents() <= 0 || product.getImageUrl() == null))
+            throw new BadRequestException("Lidl product no longer available");
+        if (!list.accepts(product.getWarehouse().getStore()))
+            throw new BadRequestException("Product not allowed in this list");
 
         Item item = new Item();
         item.setListId(listId);

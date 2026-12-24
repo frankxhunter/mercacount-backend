@@ -29,6 +29,9 @@ public class OrderLine {
     @Column(nullable = false)
     private String name;
 
+    @Column(nullable = false, length = 30)
+    private String store = "mercadona";
+
     @Column(nullable = false)
     private int quantity;
 

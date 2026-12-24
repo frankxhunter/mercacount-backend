@@ -9,5 +9,10 @@ public record ProductData(
         int unitPriceCents,
         Integer referencePriceCents,
         String referenceFormat,
-        String imageUrl) {
+        String imageUrl,
+        java.time.Instant validUntil) {
+    public ProductData(String externalId, String name, String packaging, String category, int unitPriceCents,
+                       Integer referencePriceCents, String referenceFormat, String imageUrl) {
+        this(externalId, name, packaging, category, unitPriceCents, referencePriceCents, referenceFormat, imageUrl, null);
+    }
 }

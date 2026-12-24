@@ -23,6 +23,10 @@ public class ShoppingList {
     @Column(name = "default_store", nullable = false, length = 30)
     private String defaultStore = "mercadona";
 
+    public boolean accepts(String store) {
+        return "both".equals(defaultStore) || defaultStore.equals(store);
+    }
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "created_by")
     private User createdBy;

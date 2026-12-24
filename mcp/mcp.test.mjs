@@ -480,3 +480,12 @@ test('la búsqueda de ingredientes agrupa consultas y limita las páginas', asyn
   assert.ok((await call({ q: 'tomate', size: 21 })).isError);
   assert.equal(calls.length, 2);
 });
+
+test('la lista mixta muestra ambas tiendas y solo exporta Mercadona aunque coincida la referencia', async () => {
+  const rows = ['mercadona', 'lidl'].map((store, i) => ({
+    ...item(i + 1, '23', 1), product: { externalId: '23', name: 'Arroz', store },
+  }));
+  const source = mercacount(env, async () => Response.json(rows));
+  assert.deepEqual((await source.items(1, false)).map(i => i.store), ['mercadona', 'lidl']);
+  assert.deepEqual((await source.items(1)).map(i => i.itemId), [1]);
+});

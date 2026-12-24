@@ -33,6 +33,8 @@ public class CatalogWriter {
         if (byId.isEmpty()) {
             return 0;
         }
+        // Serializa el alta concurrente desde el buscador y la actualización diaria.
+        warehouses.lockForCatalog(warehouseId);
         Map<String, Product> existing = new HashMap<>();
         for (Product p : products.findByWarehouseIdAndExternalIdIn(warehouseId, byId.keySet())) {
             existing.put(p.getExternalId(), p);

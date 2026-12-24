@@ -30,6 +30,7 @@ class ListPlanTest {
         when(lists.requireMembership(1L, user)).thenReturn(new ShoppingList());
         when(lists.members(1L, user)).thenReturn(List.of(a,b));
         Product product = new Product();
+        product.setWarehouse(new Warehouse("mercadona", "test"));
         product.setId(5L);
         product.setPackaging("Caja");
         product.setUnitPriceCents(120);

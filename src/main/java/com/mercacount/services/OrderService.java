@@ -86,11 +86,20 @@ public class OrderService {
             }
 
             int unitPriceCents = item.getProduct().getUnitPriceCents();
-            total += requested.quantity() * unitPriceCents;
+            if (requested.unitPriceCents() != null) {
+                if (!"lidl".equals(item.getProduct().getWarehouse().getStore()))
+                    throw new BadRequestException("Price override only available for Lidl");
+                unitPriceCents = requested.unitPriceCents();
+            }
+            if (unitPriceCents <= 0) throw new BadRequestException("Enter the price on the receipt");
+            long newTotal = total + (long) requested.quantity() * unitPriceCents;
+            if (newTotal > Integer.MAX_VALUE) throw new BadRequestException("Order total too large");
+            total = (int) newTotal;
 
             OrderLine line = new OrderLine();
             line.setProductId(item.getProduct().getId());
             line.setName(item.getProduct().getName());
+            line.setStore(item.getProduct().getWarehouse().getStore());
             line.setQuantity(requested.quantity());
             line.setUnitPriceCents(unitPriceCents);
             line.setParticipantIds(new ArrayList<>(participantIds));

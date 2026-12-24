@@ -19,10 +19,11 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
     List<Product> findByWarehouseIdAndExternalIdIn(Long warehouseId, Collection<String> externalIds);
 
     @Query(value = """
-            SELECT p.id, p.external_id, p.name, p.packaging, p.category, p.unit_price_cents,
+            SELECT p.id, p.external_id, p.name, p.packaging, p.category,
+                   p.unit_price_cents,
                    p.reference_price_cents, p.reference_format, p.image_url,
-                   CASE WHEN history.product_id IS NULL THEN FALSE ELSE TRUE END AS favorite
-            FROM products p
+                   CASE WHEN history.product_id IS NULL THEN FALSE ELSE TRUE END AS favorite, w.store
+            FROM products p JOIN warehouses w ON w.id = p.warehouse_id
             LEFT JOIN (
                 SELECT i.product_id
                 FROM items i
@@ -35,8 +36,10 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
                 JOIN order_lines l ON l.order_id = o.id
                 JOIN order_line_participants a ON a.order_line_id = l.id AND a.user_id = :userId
             ) history ON history.product_id = p.id
-            WHERE p.warehouse_id = :warehouseId
+            WHERE p.warehouse_id IN (:warehouseId)
               AND p.active = TRUE
+              AND (w.store <> 'lidl' OR (p.unit_price_cents > 0 AND (p.image_url LIKE 'https://mam.cdn.schwarz/m/%' OR p.image_url LIKE 'https://www.lidl.es/assets/gcp%')))
+              AND (p.valid_until IS NULL OR p.valid_until > CURRENT_TIMESTAMP)
               AND p.search_name LIKE '%' || :q || '%'
             ORDER BY favorite DESC,
                      CASE WHEN :q = '' THEN p.name END,
@@ -55,15 +58,19 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
                      p.search_name ASC, p.id ASC
             """, countQuery = """
             SELECT COUNT(*)
-            FROM products p
-            WHERE p.warehouse_id = :warehouseId
+            FROM products p JOIN warehouses w ON w.id = p.warehouse_id
+            WHERE p.warehouse_id IN (:warehouseId)
               AND p.active = TRUE
+              AND (w.store <> 'lidl' OR (p.unit_price_cents > 0 AND (p.image_url LIKE 'https://mam.cdn.schwarz/m/%' OR p.image_url LIKE 'https://www.lidl.es/assets/gcp%')))
+              AND (p.valid_until IS NULL OR p.valid_until > CURRENT_TIMESTAMP)
               AND p.search_name LIKE '%' || :q || '%'
             """, nativeQuery = true)
-    Page<SearchResult> searchRanked(@Param("warehouseId") Long warehouseId, @Param("userId") long userId,
+    Page<SearchResult> searchRanked(@Param("warehouseId") Collection<Long> warehouseId, @Param("userId") long userId,
                                     @Param("q") String q, Pageable pageable);
 
-    Optional<Product> findByIdAndWarehouseId(Long id, Long warehouseId);
+    default Page<SearchResult> searchRanked(Long warehouse, long user, String query, Pageable page) {
+        return searchRanked(List.of(warehouse), user, query, page);
+    }
 
     long countByWarehouseIdAndActiveTrue(Long warehouseId);
 

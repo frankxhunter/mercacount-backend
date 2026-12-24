@@ -28,7 +28,7 @@ public class ListPlan {
     record Change(@NotNull @Pattern(regexp="add|ensure|set|remove") String op,
                   @Positive Long productId, @Positive Long itemId, @Positive Integer quantity,
                   boolean separate, @Size(max=100) String recipeAmount, boolean onlyMe) {}
-    record Line(String op, Long itemId, long productId, String name, String packaging, int current, int quantity,
+    record Line(String op, Long itemId, long productId, String name, String store, String packaging, int current, int quantity,
                 List<Long> participantIds, List<String> participants, String recipeAmount, int unitPriceCents, boolean separate) {}
     record Preview(String listName, List<Line> changes, List<Line> covered, List<String> skipped,
                    long additionalCents, boolean partialEstimate, List<ItemResponse> snapshot) {}
@@ -82,6 +82,7 @@ public class ListPlan {
             if (target != null && (!Item.KIND_ONCE.equals(target.kind()) || !Item.STATE_ACTIVE.equals(target.state())))
                 throw new ListProposals.Failure(422);
             var p = catalog.get(user, product);
+            if (!list.accepts(p.getWarehouse().getStore())) throw new ListProposals.Failure(422);
             if (!p.isActive()) throw new ListProposals.Failure(409);
             int before = target == null ? 0 : target.quantity();
             long after = switch (c.op) {
@@ -95,12 +96,12 @@ public class ListPlan {
             var participants = target == null ? requested : target.participantIds();
             if (participants.isEmpty() || !labels.keySet().containsAll(participants))
                 throw new ListProposals.Failure(409);
-            var line = new Line(c.op, target == null ? null : target.id(), product, p.getName(), p.getPackaging(),
+            var line = new Line(c.op, target == null ? null : target.id(), product, p.getName(), p.getWarehouse().getStore(), p.getPackaging(),
                     before, (int)after, participants, participants.stream().map(labels::get).toList(),
                     c.recipeAmount, p.getUnitPriceCents(), c.separate);
             (before == after ? covered : changes).add(line);
             if (after > before) {
-                if (p.getPackaging() == null || p.getPackaging().isBlank()) partial = true;
+                if (p.getUnitPriceCents() == 0 || p.getPackaging() == null || p.getPackaging().isBlank()) partial = true;
                 else total = Math.addExact(total, (after - before) * p.getUnitPriceCents());
             }
         }

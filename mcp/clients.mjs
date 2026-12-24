@@ -75,13 +75,13 @@ function needsRefresh(token, key) {
   return Number.isFinite(exp) && exp * 1000 - Date.now() < 60_000;
 }
 
-const listsSchema = z.array(z.object({ id: positiveInt, name: text }));
+const listsSchema = z.array(z.object({ id: positiveInt, name: text, defaultStore: text.optional() }));
 const itemsSchema = z.array(z.object({
   id: positiveInt, quantity: positiveInt, state: z.enum(['active', 'scheduled']),
   kind: z.enum(['once', 'recurring']).optional(),
   recurrence: z.object({ every: positiveInt, unit: text }).nullish(),
   nextAppearance: text.nullish(),
-  product: z.object({ id: positiveInt.optional(), externalId: text, name: text, packaging: text.nullish() }),
+  product: z.object({ id: positiveInt.optional(), externalId: text, store: text.optional(), name: text, packaging: text.nullish() }),
 }));
 
 const pair = z.object({ token: text, refreshToken: text });
@@ -146,14 +146,15 @@ export function mercacount(env, fetchFn = fetch, store) {
   return {
     origin,
     lists: async () => listsSchema.parse(await get('/lists')),
-    async search(q, page, size) {
+    async search(q, page, size, store = 'mercadona') {
       try {
-        const data = await get('/catalog/search?' + new URLSearchParams({ q, page, size }));
+        const data = await get('/catalog/search?' + new URLSearchParams({ q, page, size, store }));
         const items = z.array(z.object({
-          id: positiveInt, name: text, packaging: text.nullish(), unitPriceCents: z.int().nonnegative(),
+          id: positiveInt, store: text.optional(), name: text, packaging: text.nullish(), unitPriceCents: z.int().nonnegative(),
           referencePriceCents: z.int().nullish(), referenceFormat: text.nullish(),
         })).parse(data.items);
         return { page, size, total: z.int().nonnegative().parse(data.total),
+          ...(data.lidlStore ? { lidlStore: text.parse(data.lidlStore) } : {}),
           items: items.map(({ id, ...product }) => ({ productId: id, ...product })) };
       } catch (error) {
         if (error.status === 400) throw new UserError('Configura el código postal en tu perfil de MercaCount.');
@@ -164,10 +165,10 @@ export function mercacount(env, fetchFn = fetch, store) {
     async items(listId, includeScheduled) {
       const items = itemsSchema.parse(await get(`/lists/${positiveInt.parse(listId)}/items`));
       // La exportación conserva su instantánea original incluso entre versiones del Worker.
-      if (includeScheduled === undefined) return items.filter(item => item.state === 'active')
-        .map(({ id, quantity, product: { id: internal, ...product } }) => ({ itemId: id, quantity, ...product }));
+      if (includeScheduled === undefined) return items.filter(item => item.state === 'active' && (item.product.store ?? 'mercadona') === 'mercadona')
+        .map(({ id, quantity, product: { id: internal, store, ...product } }) => ({ itemId: id, quantity, ...product }));
       return items.filter(item => includeScheduled || item.state === 'active').map(({ id, product, ...detail }) => ({
-        itemId: id, productId: product.id, ...detail, externalId: product.externalId, name: product.name, packaging: product.packaging,
+        itemId: id, productId: product.id, ...detail, store: product.store, externalId: product.externalId, name: product.name, packaging: product.packaging,
       }));
     },
   };

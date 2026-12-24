@@ -25,12 +25,19 @@ public class ShoppingListService {
     private final ShoppingListRepository lists;
     private final ListMemberRepository members;
 
+    static String validateStore(String store) {
+        String value = store.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!List.of("mercadona", "lidl", "both").contains(value))
+            throw new BadRequestException("Unknown store");
+        return value;
+    }
+
     @Transactional
     public ShoppingList create(User user, String name, String defaultStore) {
         ShoppingList list = new ShoppingList();
         list.setName(name.trim());
         if (defaultStore != null && !defaultStore.isBlank()) {
-            list.setDefaultStore(defaultStore.trim().toLowerCase());
+            list.setDefaultStore(validateStore(defaultStore));
         }
         list.setCreatedBy(user);
         list.setCreatedAt(Instant.now());
@@ -71,10 +78,10 @@ public class ShoppingListService {
             list.setName(name.trim());
         }
         if (defaultStore != null) {
-            if (defaultStore.isBlank()) {
-                throw new BadRequestException("Store cannot be blank");
-            }
-            list.setDefaultStore(defaultStore.trim().toLowerCase());
+            String store = validateStore(defaultStore);
+            if (!"both".equals(store) && lists.incompatibleItems(listId, store) > 0)
+                throw new BadRequestException("List contains products from another store");
+            list.setDefaultStore(store);
         }
         return lists.save(list);
     }

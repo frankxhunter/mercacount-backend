@@ -7,6 +7,7 @@ import com.mercacount.models.ListMember;
 import com.mercacount.models.Product;
 import com.mercacount.models.ShoppingOrder;
 import com.mercacount.models.User;
+import com.mercacount.models.Warehouse;
 import com.mercacount.repositories.ItemRepository;
 import com.mercacount.repositories.ListMemberRepository;
 import com.mercacount.repositories.ShoppingOrderRepository;
@@ -38,12 +39,19 @@ class OrderServiceTest {
         when(members.findAllByList(2L)).thenReturn(List.of(member));
         var item = new Item();
         item.setState(Item.STATE_ACTIVE);
-        item.setProduct(new Product());
+        item.setProduct(new Product(new Warehouse("lidl", "ES"), "lidl-23"));
+
         when(items.findByIdAndListId(3L, 2L)).thenReturn(Optional.of(item));
         when(orders.save(any(ShoppingOrder.class))).thenAnswer(call -> call.getArgument(0));
 
         var request = new CreateOrderRequest(date, 1L, 0, List.of(new NewOrderLineRequest(3L, 1)));
-        var result = service.create(2L, user, request);
+        org.junit.jupiter.api.Assertions.assertThrows(com.mercacount.exceptions.BadRequestException.class,
+                () -> service.create(2L, user, request));
+        var priced = new CreateOrderRequest(date, 1L, 0, List.of(new NewOrderLineRequest(3L, 2, 125)));
+        var result = service.create(2L, user, priced);
+        assertEquals(250, result.totalCents());
+        assertEquals(0, item.getProduct().getUnitPriceCents());
+        assertEquals("lidl", result.lines().getFirst().store());
 
         var registrationDay = LocalDate.ofInstant(result.createdAt(), ZoneId.of("Europe/Madrid"));
         assertEquals(date == null ? registrationDay : date, result.purchaseDate());

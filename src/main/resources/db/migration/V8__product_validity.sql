@@ -1,0 +1,2 @@
+ALTER TABLE products ADD COLUMN valid_until TIMESTAMPTZ;
+ALTER TABLE order_lines ADD COLUMN store VARCHAR(30) NOT NULL DEFAULT 'mercadona';

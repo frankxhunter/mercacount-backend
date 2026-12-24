@@ -20,7 +20,11 @@ public final class OrderDtos {
             Long itemId,
             @NotNull(message = "Quantity is required")
             @Min(value = 1, message = "Quantity must be at least 1")
-            Integer quantity) {
+            Integer quantity,
+            @Min(1) Integer unitPriceCents) {
+        public NewOrderLineRequest(Long itemId, Integer quantity) {
+            this(itemId, quantity, null);
+        }
     }
 
     public record CreateOrderRequest(
@@ -36,13 +40,13 @@ public final class OrderDtos {
 
     public record OrderLineResponse(
             Long productId,
-            String name,
+            String name, String store,
             int quantity,
             int unitPriceCents,
             List<Long> participantIds) {
 
         public static OrderLineResponse from(OrderLine line) {
-            return new OrderLineResponse(line.getProductId(), line.getName(), line.getQuantity(),
+            return new OrderLineResponse(line.getProductId(), line.getName(), line.getStore(), line.getQuantity(),
                     line.getUnitPriceCents(), List.copyOf(line.getParticipantIds()));
         }
     }

@@ -37,6 +37,17 @@ public class WarehouseService {
     }
 
     public Warehouse forPostalCode(String store, String postalCode) {
+        if ("lidl".equals(store)) {
+            String code = providers.get(store).resolveWarehouse(postalCode).orElseThrow();
+            Warehouse warehouse = findOrCreate(store, code);
+            if (warehouse.getLastSyncStatus() == null
+                    || (Warehouse.STATUS_RUNNING.equals(warehouse.getLastSyncStatus()) && !sync.isRunning(warehouse.getId()))
+                    || (Warehouse.STATUS_FAILED.equals(warehouse.getLastSyncStatus())
+                    && warehouse.getLastSyncFinishedAt().isBefore(Instant.now().minusSeconds(60)))) {
+                sync.requestSync(warehouse.getId());
+            }
+            return warehouse;
+        }
         validate(postalCode);
         CatalogProvider provider = providers.get(store);
         if (provider == null) {

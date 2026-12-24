@@ -32,6 +32,7 @@ public class Product {
     @Column(nullable = false)
     private String searchName;
 
+    private Instant validUntil;
     private String packaging;
     private String category;
 
@@ -52,6 +53,11 @@ public class Product {
     @Column(nullable = false)
     private Instant lastSyncedAt;
 
+    /** Los productos sin precio vigente se pueden añadir y se valoran al cerrar la compra. */
+    public int getUnitPriceCents() {
+        return validUntil != null && !Instant.now().isBefore(validUntil) ? 0 : unitPriceCents;
+    }
+
     public Product(Warehouse warehouse, String externalId) {
         this.warehouse = warehouse;
         this.externalId = externalId;
@@ -59,6 +65,7 @@ public class Product {
 
     /** Copia los datos de la tienda y reactiva el producto si había desaparecido. */
     public void apply(ProductData d, Instant syncTime) {
+        this.validUntil = d.validUntil();
         this.name = d.name();
         this.searchName = TextNormalizer.normalize(d.name());
         this.packaging = d.packaging();

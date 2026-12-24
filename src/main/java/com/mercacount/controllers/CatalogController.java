@@ -16,14 +16,23 @@ public class CatalogController {
 
     private final CurrentUserService currentUser;
     private final CatalogService catalog;
+    private final com.mercacount.catalog.LidlStores lidlStores;
 
     /** Busca en el catálogo del almacén que corresponde al código postal del usuario. */
     @GetMapping("/search")
     public ProductPage search(Principal principal,
                               @RequestParam(required = false) String q,
+                              @RequestParam(defaultValue = "mercadona") String store,
                               @RequestParam(defaultValue = "0") int page,
                               @RequestParam(defaultValue = "20") int size) {
-        return ProductPage.from(catalog.search(currentUser.get(principal), q, page, size));
+        var user = currentUser.get(principal);
+        var results = catalog.search(user, q, page, size, store);
+        String label = null;
+        if (!"mercadona".equalsIgnoreCase(store.trim())) {
+            var branch = lidlStores.forPostalCode(user.getPostalCode());
+            label = branch.name() + (branch.postalCode().equals(user.getPostalCode()) ? "" : " (referencia)");
+        }
+        return ProductPage.from(results, label);
     }
 
     @GetMapping("/products/{id}")
