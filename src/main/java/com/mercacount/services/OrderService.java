@@ -38,6 +38,41 @@ public class OrderService {
     private final ListMemberRepository members;
     private final ShoppingListService lists;
 
+    @Transactional
+    public List<BalanceResponse> receiveAllPayments(Long listId, User user, List<BalanceResponse> expected) {
+        lists.requireMembership(listId, user);
+        var current = calculateBalances(listId);
+        var debts = response(current).stream().filter(b -> b.balanceCents() < 0).toList();
+        long total = debts.stream().mapToLong(b -> -b.balanceCents()).sum();
+        if (total <= 0 || current.getOrDefault(user.getId(), 0L) != total
+                || expected == null || expected.size() != debts.size()
+                || !new HashSet<>(expected).containsAll(debts)
+                || !memberIds(listId).containsAll(debts.stream().map(BalanceResponse::userId).toList())) {
+            throw new BadRequestException("Invalid payments or outdated balances");
+        }
+        for (var debt : debts) {
+            orders.recordPayment(listId, debt.userId(), user.getId(), -debt.balanceCents());
+            current.put(debt.userId(), 0L);
+        }
+        current.put(user.getId(), 0L);
+        return response(current);
+    }
+
+    @Transactional
+    public List<BalanceResponse> receivePayment(Long listId, User user, Long payer, long amount) {
+        lists.requireMembership(listId, user);
+        var current = calculateBalances(listId);
+        long credit = current.getOrDefault(user.getId(), 0L);
+        long debt = -current.getOrDefault(payer, 0L);
+        if (amount <= 0 || amount != Math.min(credit, debt) || !memberIds(listId).contains(payer)) {
+            throw new BadRequestException("Invalid payment or outdated balance");
+        }
+        orders.recordPayment(listId, payer, user.getId(), amount);
+        current.put(payer, amount - debt);
+        current.put(user.getId(), credit - amount);
+        return response(current);
+    }
+
     @Transactional(readOnly = true)
     public List<OrderResponse> list(Long listId, User user) {
         lists.requireMembership(listId, user);
@@ -134,6 +169,10 @@ public class OrderService {
     @Transactional(readOnly = true)
     public List<BalanceResponse> balances(Long listId, User user) {
         lists.requireMembership(listId, user);
+        return response(calculateBalances(listId));
+    }
+
+    private Map<Long, Long> calculateBalances(Long listId) {
         List<ListMember> listMembers = members.findAllByList(listId);
         List<Long> memberIds = listMembers.stream().map(m -> m.getUser().getId()).toList();
 
@@ -162,6 +201,14 @@ public class OrderService {
             }
         }
 
+        for (var payment : orders.payments(listId)) {
+            balances.merge(payment.getPayer(), payment.getAmount(), Long::sum);
+            balances.merge(payment.getRecipient(), -payment.getAmount(), Long::sum);
+        }
+        return balances;
+    }
+
+    private List<BalanceResponse> response(Map<Long, Long> balances) {
         return balances.entrySet().stream()
                 .map(entry -> new BalanceResponse(entry.getKey(), entry.getValue()))
                 .toList();

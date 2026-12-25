@@ -298,6 +298,14 @@ El backend recalcula precios. Para líneas de Lidl se admite `unitPriceCents` po
 ```
 Positivo = le deben; negativo = debe. La suma siempre es 0.
 
+### `POST /api/lists/{id}/balances/payments` → 200
+
+Cuerpo de ejemplo `{"payerId":4,"amountCents":1250}`. El usuario autenticado confirma el cobro de otro miembro. El importe debe coincidir con el menor entre la deuda del pagador y el saldo a favor del receptor. Si el importe ya no corresponde, devuelve 400. Devuelve los saldos actualizados con el formato de GET y emite el evento de pedidos.
+
+### `POST /api/lists/{id}/balances/payments/all` → 200
+
+Recibe el array de saldos negativos de GET con userId y balanceCents. Solo el único acreedor puede confirmar todos los cobros. Se valida que coincidan las personas e importes pendientes y que sigan siendo miembros. Si hay discrepancias responde 400 sin registrar pagos. Devuelve todos los saldos actualizados y emite un evento de pedidos.
+
 ### WebSocket en tiempo real
 - Endpoint STOMP sobre WebSocket nativo: `ws://<host>/ws`.
 - Frame `CONNECT` con cabecera `Authorization: Bearer <accessToken>` (obligatoria).

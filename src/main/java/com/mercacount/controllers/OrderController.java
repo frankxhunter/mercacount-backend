@@ -38,6 +38,24 @@ public class OrderController {
         return created;
     }
 
+    public record PaymentRequest(Long payerId, long amountCents) {}
+
+    @PostMapping("/balances/payments/all")
+    public List<BalanceResponse> receiveAllPayments(Principal principal, @PathVariable Long listId,
+                                                    @RequestBody List<BalanceResponse> debts) {
+        var balances = orders.receiveAllPayments(listId, currentUser.get(principal), debts);
+        events.ordersChanged(listId);
+        return balances;
+    }
+
+    @PostMapping("/balances/payments")
+    public List<BalanceResponse> receivePayment(Principal principal, @PathVariable Long listId,
+                                                @RequestBody PaymentRequest body) {
+        var balances = orders.receivePayment(listId, currentUser.get(principal), body.payerId(), body.amountCents());
+        events.ordersChanged(listId);
+        return balances;
+    }
+
     @GetMapping("/balances")
     public List<BalanceResponse> balances(Principal principal, @PathVariable Long listId) {
         return orders.balances(listId, currentUser.get(principal));
