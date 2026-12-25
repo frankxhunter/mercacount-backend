@@ -127,6 +127,28 @@ class ProductRepositorySearchTest {
         var shared = products.searchRanked(warehouse.getId(), other.getId(), "leche", PageRequest.of(0, 3));
         assertEquals(whole.getId(), shared.getContent().get(0).id());
         assertEquals(List.of(true, false, false), shared.stream().map(SearchResult::favorite).toList());
+
+        var ids = List.of(warehouse.getId());
+        var page = PageRequest.of(0, 1);
+        assertTrue(products.searchRanked(ids, other.getId(), "", true, page).isEmpty());
+        for (int i = 0; i < 2; i++) {
+            var purchase = new ShoppingOrder();
+            purchase.setListId(list.getId());
+            purchase.setPaidBy(buyer.getId());
+            purchase.setCreatedAt(Instant.now());
+            purchase.setPurchaseDate(LocalDate.now());
+            var purchased = new OrderLine();
+            purchased.setProductId(whole.getId());
+            purchased.setName(whole.getName());
+            purchased.setQuantity(1);
+            purchased.getParticipantIds().add(buyer.getId());
+            purchase.addLine(purchased);
+            em.persist(purchase);
+        }
+        em.flush();
+        var suggestions = products.searchRanked(ids, buyer.getId(), "", true, page);
+        assertEquals(2, suggestions.getTotalElements());
+        assertEquals(whole.getId(), suggestions.getContent().getFirst().id());
     }
 
     private User memberUser() {

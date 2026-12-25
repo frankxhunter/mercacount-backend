@@ -220,6 +220,9 @@ Para consultas que incluyen Mercadona
 El `id` es el identificador propio de MercaCount (el que se usará al añadir artículos); `externalId` identifica el producto dentro de su tienda. Lidl usa el prefijo `lidl-`.
 
 ### `GET /api/catalog/search?q=leche&page=0&size=20`
+
+Con `suggestions=true` y `q` vacío se devuelven solo productos disponibles comprados por el usuario en listas a las que aún pertenece. Se ordenan por número de pedidos distintos en los que participó en esa línea, de mayor a menor, y por nombre en caso de empate. Se mantienen los filtros de tienda y la paginación. Con texto se ignora el parámetro.
+
 `q` es opcional (sin él devuelve todo el catálogo ordenado por nombre). La búsqueda ignora mayúsculas y acentos y busca la
 frase completa dentro del nombre: `leche entera` encuentra "Leche entera Hacendado", pero `entera leche` no.
 ```json

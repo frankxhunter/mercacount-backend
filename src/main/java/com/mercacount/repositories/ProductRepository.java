@@ -25,23 +25,29 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
                    CASE WHEN history.product_id IS NULL THEN FALSE ELSE TRUE END AS favorite, w.store
             FROM products p JOIN warehouses w ON w.id = p.warehouse_id
             LEFT JOIN (
-                SELECT i.product_id
-                FROM items i
-                JOIN list_members m ON m.list_id = i.list_id AND m.user_id = :userId
-                WHERE i.added_by = :userId
-                UNION
-                SELECT l.product_id
-                FROM orders o
-                JOIN list_members m ON m.list_id = o.list_id AND m.user_id = :userId
-                JOIN order_lines l ON l.order_id = o.id
-                JOIN order_line_participants a ON a.order_line_id = l.id AND a.user_id = :userId
+                SELECT events.product_id, COUNT(DISTINCT events.order_id) AS purchases
+                FROM (
+                    SELECT i.product_id, NULL AS order_id
+                    FROM items i
+                    JOIN list_members m ON m.list_id = i.list_id AND m.user_id = :userId
+                    WHERE i.added_by = :userId
+                    UNION ALL
+                    SELECT l.product_id, o.id AS order_id
+                    FROM orders o
+                    JOIN list_members m ON m.list_id = o.list_id AND m.user_id = :userId
+                    JOIN order_lines l ON l.order_id = o.id
+                    JOIN order_line_participants a ON a.order_line_id = l.id AND a.user_id = :userId
+                ) events
+                GROUP BY events.product_id
             ) history ON history.product_id = p.id
             WHERE p.warehouse_id IN (:warehouseId)
               AND p.active = TRUE
               AND (w.store <> 'lidl' OR (p.unit_price_cents > 0 AND (p.image_url LIKE 'https://mam.cdn.schwarz/m/%' OR p.image_url LIKE 'https://www.lidl.es/assets/gcp%')))
               AND (p.valid_until IS NULL OR p.valid_until > CURRENT_TIMESTAMP)
               AND p.search_name LIKE '%' || :q || '%'
-            ORDER BY favorite DESC,
+              AND (:suggestions = FALSE OR history.purchases > 0)
+            ORDER BY CASE WHEN :suggestions THEN history.purchases END DESC,
+                     favorite DESC,
                      CASE WHEN :q = '' THEN p.name END,
                      LEAST(100, ROUND(
                         100.0 * CHAR_LENGTH(:q) / NULLIF(CHAR_LENGTH(p.search_name), 0)
@@ -64,9 +70,20 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
               AND (w.store <> 'lidl' OR (p.unit_price_cents > 0 AND (p.image_url LIKE 'https://mam.cdn.schwarz/m/%' OR p.image_url LIKE 'https://www.lidl.es/assets/gcp%')))
               AND (p.valid_until IS NULL OR p.valid_until > CURRENT_TIMESTAMP)
               AND p.search_name LIKE '%' || :q || '%'
+              AND (:suggestions = FALSE OR EXISTS (
+                  SELECT 1 FROM order_lines l
+                  JOIN orders o ON o.id = l.order_id
+                  JOIN list_members m ON m.list_id = o.list_id AND m.user_id = :userId
+                  JOIN order_line_participants a ON a.order_line_id = l.id AND a.user_id = :userId
+                  WHERE l.product_id = p.id
+              ))
             """, nativeQuery = true)
     Page<SearchResult> searchRanked(@Param("warehouseId") Collection<Long> warehouseId, @Param("userId") long userId,
-                                    @Param("q") String q, Pageable pageable);
+                                    @Param("q") String q, @Param("suggestions") boolean suggestions, Pageable pageable);
+
+    default Page<SearchResult> searchRanked(Collection<Long> ids, long user, String query, Pageable page) {
+        return searchRanked(ids, user, query, false, page);
+    }
 
     default Page<SearchResult> searchRanked(Long warehouse, long user, String query, Pageable page) {
         return searchRanked(List.of(warehouse), user, query, page);

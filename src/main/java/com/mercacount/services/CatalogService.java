@@ -34,6 +34,10 @@ public class CatalogService {
     }
 
     public Page<SearchResult> search(User user, String query, int page, int size, String selection) {
+        return search(user, query, page, size, selection, false);
+    }
+
+    public Page<SearchResult> search(User user, String query, int page, int size, String selection, boolean suggestions) {
         String store = ShoppingListService.validateStore(selection);
         var ids = new java.util.ArrayList<Long>();
         Warehouse branch = "mercadona".equals(store) ? null : warehouseFor(user, "lidl");
@@ -41,7 +45,7 @@ public class CatalogService {
         if (!"lidl".equals(store)) ids.add(warehouseFor(user, DEFAULT_STORE).getId());
         String q = TextNormalizer.normalize(query);
         PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE));
-        var results = products.searchRanked(ids, user.getId(), q, pageable);
+        var results = products.searchRanked(ids, user.getId(), q, suggestions && q.isEmpty(), pageable);
         if (branch != null && page == 0 && q.length() >= 3 && q.length() <= 100
                 && results.getContent().stream().noneMatch(p -> "lidl".equals(p.store()))
                 && lookupSlot.tryAcquire()) {
