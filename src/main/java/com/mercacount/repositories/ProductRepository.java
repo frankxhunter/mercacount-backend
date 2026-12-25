@@ -18,11 +18,11 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 
     List<Product> findByWarehouseIdAndExternalIdIn(Long warehouseId, Collection<String> externalIds);
 
-    @Query(value = """
+    String AVAILABLE = """
             SELECT p.id, p.external_id, p.name, p.packaging, p.category,
                    p.unit_price_cents,
                    p.reference_price_cents, p.reference_format, p.image_url,
-                   CASE WHEN history.product_id IS NULL THEN FALSE ELSE TRUE END AS favorite, w.store
+                   CASE WHEN history.product_id IS NULL THEN FALSE ELSE TRUE END AS favorite, w.store, COALESCE(history.purchases, 0), FALSE AS related
             FROM products p JOIN warehouses w ON w.id = p.warehouse_id
             LEFT JOIN (
                 SELECT events.product_id, COUNT(DISTINCT events.order_id) AS purchases
@@ -44,24 +44,15 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
               AND p.active = TRUE
               AND (w.store <> 'lidl' OR (p.unit_price_cents > 0 AND (p.image_url LIKE 'https://mam.cdn.schwarz/m/%' OR p.image_url LIKE 'https://www.lidl.es/assets/gcp%')))
               AND (p.valid_until IS NULL OR p.valid_until > CURRENT_TIMESTAMP)
-              AND p.search_name LIKE '%' || :q || '%'
+            """;
+
+    @Query(value = AVAILABLE, nativeQuery = true)
+    List<SearchResult> candidates(@Param("warehouseId") Collection<Long> warehouseId, @Param("userId") long userId);
+
+    @Query(value = AVAILABLE + """
               AND (:suggestions = FALSE OR history.purchases > 0)
             ORDER BY CASE WHEN :suggestions THEN history.purchases END DESC,
-                     favorite DESC,
-                     CASE WHEN :q = '' THEN p.name END,
-                     LEAST(100, ROUND(
-                        100.0 * CHAR_LENGTH(:q) / NULLIF(CHAR_LENGTH(p.search_name), 0)
-                        + CASE
-                            WHEN p.search_name = :q THEN 120
-                            WHEN p.search_name LIKE :q || ' %' THEN 60
-                            WHEN p.search_name LIKE :q || '%' THEN 20
-                            WHEN p.search_name LIKE '% ' || :q || ' %' THEN 30
-                            WHEN p.search_name LIKE '% ' || :q || '%' THEN 10
-                            ELSE 0
-                          END
-                    )) DESC,
-                     CHAR_LENGTH(p.search_name) ASC,
-                     p.search_name ASC, p.id ASC
+                     favorite DESC, p.name, p.id
             """, countQuery = """
             SELECT COUNT(*)
             FROM products p JOIN warehouses w ON w.id = p.warehouse_id
@@ -69,7 +60,6 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
               AND p.active = TRUE
               AND (w.store <> 'lidl' OR (p.unit_price_cents > 0 AND (p.image_url LIKE 'https://mam.cdn.schwarz/m/%' OR p.image_url LIKE 'https://www.lidl.es/assets/gcp%')))
               AND (p.valid_until IS NULL OR p.valid_until > CURRENT_TIMESTAMP)
-              AND p.search_name LIKE '%' || :q || '%'
               AND (:suggestions = FALSE OR EXISTS (
                   SELECT 1 FROM order_lines l
                   JOIN orders o ON o.id = l.order_id
@@ -78,8 +68,13 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
                   WHERE l.product_id = p.id
               ))
             """, nativeQuery = true)
-    Page<SearchResult> searchRanked(@Param("warehouseId") Collection<Long> warehouseId, @Param("userId") long userId,
-                                    @Param("q") String q, @Param("suggestions") boolean suggestions, Pageable pageable);
+    Page<SearchResult> browse(@Param("warehouseId") Collection<Long> warehouseId, @Param("userId") long userId,
+                                    @Param("suggestions") boolean suggestions, Pageable pageable);
+
+    default Page<SearchResult> searchRanked(Collection<Long> ids, long user, String query, boolean suggestions, Pageable page) {
+        if (query.isBlank()) return browse(ids, user, suggestions, page);
+        return new com.mercacount.catalog.ProductSearch(query).rank(candidates(ids, user), page, name -> 0, java.util.Map.of());
+    }
 
     default Page<SearchResult> searchRanked(Collection<Long> ids, long user, String query, Pageable page) {
         return searchRanked(ids, user, query, false, page);

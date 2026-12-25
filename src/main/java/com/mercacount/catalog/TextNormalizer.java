@@ -2,8 +2,12 @@ package com.mercacount.catalog;
 
 import java.text.Normalizer;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 public final class TextNormalizer {
+    private static final Pattern MARKS = Pattern.compile("\\p{M}+");
+    private static final Pattern SPACE = Pattern.compile("\\s+");
+
     private TextNormalizer() {
     }
 
@@ -12,7 +16,7 @@ public final class TextNormalizer {
         if (text == null) {
             return "";
         }
-        String s = Normalizer.normalize(text, Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
-        return s.toLowerCase(Locale.ROOT).trim().replaceAll("\\s+", " ");
+        String s = MARKS.matcher(Normalizer.normalize(text, Normalizer.Form.NFD)).replaceAll("");
+        return SPACE.matcher(s.toLowerCase(Locale.ROOT).trim()).replaceAll(" ");
     }
 }

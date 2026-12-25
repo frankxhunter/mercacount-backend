@@ -1,0 +1,9 @@
+services:
+  semantic:
+    build: ./semantic
+    network_mode: service:backend
+    depends_on:
+      backend:
+        condition: service_started
+        restart: true
+    restart: unless-stopped

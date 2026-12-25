@@ -223,8 +223,9 @@ El `id` es el identificador propio de MercaCount (el que se usará al añadir ar
 
 Con `suggestions=true` y `q` vacío se devuelven solo productos disponibles comprados por el usuario en listas a las que aún pertenece. Se ordenan por número de pedidos distintos en los que participó en esa línea, de mayor a menor, y por nombre en caso de empate. Se mantienen los filtros de tienda y la paginación. Con texto se ignora el parámetro.
 
-`q` es opcional (sin él devuelve todo el catálogo ordenado por nombre). La búsqueda ignora mayúsculas y acentos y busca la
-frase completa dentro del nombre: `leche entera` encuentra "Leche entera Hacendado", pero `entera leche` no.
+Sin `q` se conserva la navegación por catálogo. Se admiten hasta 255 caracteres normalizados. La búsqueda admite palabras en distinto orden, prefijos, errores simples y sinónimos. Ejemplos válidos son `entera leche`, `yogur grigo`, `leche 1 l`, `pollo menos de 5 euros` y `para hacer pizza`. La tienda escrita solo puede restringir las seleccionadas. El tamaño requiere una medida en el nombre o envase. El límite de precio afecta al artículo. Para «barato» se usa la referencia si las coincidencias directas comparten unidad y en otro caso el precio del artículo.
+
+Cada elemento incluye `favorite` y `related`. Los relacionados aparecen después de las coincidencias directas, cuentan en `total` y pueden incluir alternativas de otra tienda seleccionada. No acreditan equivalencia nutricional. Las restricciones «sin» requieren texto explícito en el nombre. Si falta el modelo local siguen operativas la búsqueda textual y las asociaciones por reglas y categoría.
 ```json
 { "items": [ /* ProductResponse */ ], "page": 0, "size": 20, "total": 134 }
 ```

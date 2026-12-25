@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+base=https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/resolve/main
+curl -fsSLO "$base/tokenizer.json"
+curl -fsSLO "$base/onnx/model_quint8_avx2.onnx"
+sha256sum -c <<'HASH'
+98a01d88b7de996cdea58c32ca71208c09968d143798814b2ea09d3439dc334f  model_quint8_avx2.onnx
+2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8  tokenizer.json
+HASH

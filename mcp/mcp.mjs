@@ -40,7 +40,7 @@ export function createServer({ source, shop, previews }, { oauthScopes, advertis
     async ({ listId, includeScheduled }) => ({ listId, items: await source.items(listId, includeScheduled ?? false) }));
   const query = z.string().trim().min(1).max(100);
   tool('mercacount_buscar_productos',
-    'Usa store según defaultStore de la lista. Ambas cadenas usan el código postal. En Lidl indica la tienda de referencia de lidlStore cuando se devuelva. Reutiliza consultas repetidas. Pregunta por formatos ambiguos y restricciones. Nunca deduzcas el contenido del precio.',
+    'Usa store según defaultStore de la lista. Ambas cadenas usan el código postal. En Lidl indica la tienda de referencia de lidlStore cuando se devuelva. Los resultados con related=true son alternativas. Confirma antes de sustituir un producto. Reutiliza consultas repetidas. Pregunta por formatos ambiguos y restricciones. Nunca deduzcas el contenido del precio.',
     { store: z.enum(['mercadona', 'lidl', 'both']).default('mercadona'), q: z.union([query, z.array(query).min(1).max(5)]).describe('Producto o grupo de hasta cinco consultas'), page: z.int().min(0).max(1000).default(0), size: z.int().min(1).max(20).default(10) },
     async ({ q, page, size, store }) => {
       if (typeof q === 'string') return source.search(q, page, size, store);

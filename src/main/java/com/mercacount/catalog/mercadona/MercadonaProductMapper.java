@@ -23,12 +23,23 @@ final class MercadonaProductMapper {
         return new ProductData(
                 id,
                 name,
-                text(n, "packaging"),
+                packaging(n, pi),
                 category != null ? category : firstCategoryName(n),
                 unitPrice,
                 cents(pi.path("reference_price")),
                 text(pi, "reference_format"),
                 text(n, "thumbnail"));
+    }
+
+    private static String packaging(JsonNode n, JsonNode pi) {
+        String pack = text(n, "packaging");
+        String unit = text(pi, "size_format");
+        if (unit == null || !pi.path("unit_size").isNumber() || pi.path("approx_size").asBoolean()
+                || pi.path("unit_size").asDouble() <= 0) return pack;
+        String size = pi.path("unit_size").decimalValue().stripTrailingZeros().toPlainString();
+        int count = pi.path("total_units").asInt();
+        String amount = (count > 1 ? count + " x " : "") + size + " " + unit;
+        return pack == null ? amount : pack + " " + amount;
     }
 
     private static String firstCategoryName(JsonNode n) {

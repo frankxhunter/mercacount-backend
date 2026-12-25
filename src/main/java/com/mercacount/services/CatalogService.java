@@ -1,6 +1,9 @@
 package com.mercacount.services;
 
 import com.mercacount.catalog.TextNormalizer;
+import com.mercacount.catalog.SearchPreferences;
+import com.mercacount.catalog.SemanticIndex;
+import com.mercacount.catalog.ProductSearch;
 import com.mercacount.catalog.LidlCatalogProvider;
 import com.mercacount.catalog.mercadona.MercadonaCatalogProvider;
 import com.mercacount.exceptions.BadRequestException;
@@ -24,6 +27,8 @@ public class CatalogService {
 
     private final WarehouseService warehouseService;
     private final ProductRepository products;
+    private final SemanticIndex semantics;
+    private final java.util.Optional<SearchPreferences> preferences;
 
     private final LidlCatalogProvider lidl;
     private final CatalogWriter writer;
@@ -45,15 +50,21 @@ public class CatalogService {
         if (!"lidl".equals(store)) ids.add(warehouseFor(user, DEFAULT_STORE).getId());
         String q = TextNormalizer.normalize(query);
         PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE));
-        var results = products.searchRanked(ids, user.getId(), q, suggestions && q.isEmpty(), pageable);
-        if (branch != null && page == 0 && q.length() >= 3 && q.length() <= 100
+        if (q.isEmpty()) return products.browse(ids, user.getId(), suggestions, pageable);
+        if (q.length() > 255) throw new BadRequestException("Search query too long");
+        var search = new ProductSearch(q);
+        var affinity = preferences.map(provider -> provider.affinity(user.getId(), q)).orElseGet(java.util.Map::of);
+        var similarity = semantics.scorer(search.semanticQuery());
+        var results = search.rank(products.candidates(ids, user.getId()), pageable, similarity, affinity);
+        String lookup = search.lookupTerm();
+        if (branch != null && page == 0 && lookup.length() >= 3 && lookup.length() <= 100
                 && results.getContent().stream().noneMatch(p -> "lidl".equals(p.store()))
                 && lookupSlot.tryAcquire()) {
             try {
-                var extra = lidl.lookup(branch.getCode(), query.strip());
+                var extra = lidl.lookup(branch.getCode(), lookup);
                 if (!extra.isEmpty()) {
                     writer.upsertBatch(branch.getId(), extra, java.time.Instant.now());
-                    return products.searchRanked(ids, user.getId(), q, pageable);
+                    return search.rank(products.candidates(ids, user.getId()), pageable, similarity, affinity);
                 }
             } finally {
                 lookupSlot.release();

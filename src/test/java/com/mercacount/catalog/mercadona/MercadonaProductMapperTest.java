@@ -19,6 +19,15 @@ class MercadonaProductMapperTest {
     }
 
     @Test
+    void includesKnownVolume() throws Exception {
+        var data = map("""
+                {"id":"1","display_name":"Aceite","packaging":"Garrafa",
+                 "price_instructions":{"unit_price":"16.25","unit_size":5.0,"size_format":"l"}}
+                """, "Aceite");
+        assertEquals("Garrafa 5 l", data.packaging());
+    }
+
+    @Test
     void mapsPriceToCents() throws Exception {
         ProductData d = map("""
                 {"id":"4241","display_name":"Aceite de oliva 0,4º Hacendado","packaging":"Garrafa",

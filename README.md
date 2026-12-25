@@ -284,3 +284,18 @@ El emisor es `https://api.mercacount.app` y el recurso exacto es `https://www.me
 Las pruebas OAuth de `mvn test` usan una base efímera y clientes simulados. La suite completa requiere configurar una base PostgreSQL de pruebas. Para validar también los documentos públicos de ChatGPT y Claude con sus URL de retorno, ejecuta `mvn test -Dtest=CimdTest -Dmcp.liveMetadata=true`. Esta comprobación no inicia sesión en los clientes. El código caduca en un minuto, el acceso en diez minutos y la renovación en treinta días. El parámetro `resource` es obligatorio al autorizar, intercambiar y renovar. La revocación desde Perfil está disponible para cualquier cliente. El endpoint de revocación requiere autenticación del cliente confidencial.
 
 Para limitar el piloto, define `MCP_OAUTH_PILOT_IDS` con los identificadores numéricos de los usuarios separados por comas antes de activar OAuth. Si se omite o está vacío, cualquier usuario autenticado puede autorizar los clientes configurados. Al retirar un usuario de la lista y reiniciar Spring se bloquean también sus tokens existentes. Sus claves personales y sesiones siguen disponibles. Revoca sus autorizaciones antes de ampliar el piloto si el bloqueo debe ser permanente.
+
+## Búsqueda semántica
+
+MiniLM multilingüe cuantizado funciona localmente en CPU x86-64. El modelo y el tokenizador se descargan una vez y se comprueban con SHA-256. Para ejecutar junto a Spring en la misma máquina con Python 3.12:
+
+```bash
+python3 -m venv semantic/.venv
+semantic/.venv/bin/pip install -r semantic/requirements.txt
+sh semantic/download.sh
+semantic/.venv/bin/python semantic/embed.py
+```
+
+Con Docker Compose se puede usar `docker compose -f docker-compose.yml -f compose.semantic.yml up -d --build backend semantic`. El servicio escucha en el bucle local del backend. La opción `CATALOG_EMBED_URL` apunta por defecto a `http://127.0.0.1:8765/embed`. Usa un valor vacío para deshabilitarlo. El índice se reconstruye al iniciar en memoria y se refresca cada minuto. El primer arranque puede tardar según el catálogo. Se puede montar un índice JSONL de pares [nombre normalizado, vector de 384 valores] del mismo modelo mediante CATALOG_VECTORS en el contenedor. Las consultas esperan hasta 350 ms al modelo. Si falla, se aplican las reglas de texto y categorías.
+
+Con PostgreSQL de pruebas y el servicio local activos, ejecuta `TEST_EMBED_URL=http://127.0.0.1:8765/embed mvn test` para incluir la comprobación de similitud con el modelo real.

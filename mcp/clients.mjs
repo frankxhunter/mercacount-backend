@@ -151,7 +151,7 @@ export function mercacount(env, fetchFn = fetch, store) {
         const data = await get('/catalog/search?' + new URLSearchParams({ q, page, size, store }));
         const items = z.array(z.object({
           id: positiveInt, store: text.optional(), name: text, packaging: text.nullish(), unitPriceCents: z.int().nonnegative(),
-          referencePriceCents: z.int().nullish(), referenceFormat: text.nullish(),
+          referencePriceCents: z.int().nullish(), referenceFormat: text.nullish(), related: z.boolean().optional(),
         })).parse(data.items);
         return { page, size, total: z.int().nonnegative().parse(data.total),
           ...(data.lidlStore ? { lidlStore: text.parse(data.lidlStore) } : {}),

@@ -20,7 +20,13 @@ public final class CatalogDtos {
 
     public record SearchResult(Long id, String externalId, String name, String packaging, String category,
                                int unitPriceCents, Integer referencePriceCents, String referenceFormat,
-                               String imageUrl, boolean favorite, String store) {}
+                               String imageUrl, boolean favorite, String store,
+                               @com.fasterxml.jackson.annotation.JsonIgnore Long purchases, boolean related) {
+        public SearchResult asRelated() {
+            return new SearchResult(id, externalId, name, packaging, category, unitPriceCents,
+                    referencePriceCents, referenceFormat, imageUrl, favorite, store, purchases, true);
+        }
+    }
 
     public record ProductPage(List<SearchResult> items, int page, int size, long total, String lidlStore) {
         public static ProductPage from(Page<SearchResult> page, String lidlStore) {
