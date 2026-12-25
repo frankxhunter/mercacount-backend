@@ -145,6 +145,12 @@ Campos opcionales; los omitidos o `null` no se modifican (no se puede borrar un 
 ```
 Máximo 512 caracteres. Solo lo guarda; aún no se envían notificaciones.
 
+### `DELETE /api/me` → 204
+
+Requiere el token de acceso de la cuenta que se borra y se envía sin cuerpo. Borra el perfil, las sesiones, enlaces de verificación, invitaciones emitidas y autorizaciones de la cuenta. Cuando está configurado, Spring borra el perfil privado de MCP en el Worker. Si falla la limpieza del Worker, devuelve `503` y la base de datos conserva la cuenta para reintentar.
+
+Aplica la misma regla de salida que `POST /api/lists/{id}/leave`. Las listas compartidas conservan los artículos, pedidos, importes y cobros. El identificador de un participante histórico puede aparecer aunque ya no figure en la lista de miembros. Al recibir `204`, borra los tokens locales y vuelve al acceso.
+
 ## 5. Listas (`/api/lists`)
 
 `ListResponse`:
@@ -281,10 +287,12 @@ Pasa un recurrente programado a la lista ahora.
 ```json
 [{
   "id": 1, "createdAt": "2026-12-05T00:00:00Z", "paidBy": 3,
-  "shippingCents": 250, "totalCents": 3500,
+  "shippingCents": 250, "shippingParticipantIds": [3], "totalCents": 3500,
   "lines": [{ "productId": 1, "name": "Aceite", "quantity": 2, "unitPriceCents": 1625, "participantIds": [3] }]
 }]
 ```
+
+`shippingParticipantIds` enumera las personas que comparten los gastos de envío, en orden de reparto. Para pedidos antiguos puede ser `null`, lo que indica que se usan los miembros actuales.
 
 ### `POST /api/lists/{id}/orders` → 201
 ```json
@@ -310,7 +318,7 @@ Recibe el array de saldos negativos de GET con userId y balanceCents. Solo el ú
 - Endpoint STOMP sobre WebSocket nativo: `ws://<host>/ws`.
 - Frame `CONNECT` con cabecera `Authorization: Bearer <accessToken>` (obligatoria).
 - Suscríbete a `/topic/lists/{id}`; solo se permite si eres miembro.
-- Mensajes: `{"type":"items"}` o `{"type":"orders"}`. Al recibirlos, recarga por HTTP el recurso correspondiente.
+- Mensajes `{"type":"items"}`, `{"type":"orders"}` o `{"type":"members"}`. El último indica que hay que volver a cargar la lista y sus miembros.
 
 ## 10. Tipos TypeScript
 
@@ -336,7 +344,7 @@ export interface ListItem {
   addedBy: number; participantIds: number[];
 }
 export interface OrderLine { productId: number; name: string; quantity: number; unitPriceCents: number; participantIds: number[]; }
-export interface Order { id: number; createdAt: string; paidBy: number; shippingCents: number; totalCents: number; lines: OrderLine[]; }
+export interface Order { id: number; createdAt: string; paidBy: number; shippingCents: number; shippingParticipantIds: number[] | null; totalCents: number; lines: OrderLine[]; }
 export interface Balance { userId: number; balanceCents: number; }
 ```
 

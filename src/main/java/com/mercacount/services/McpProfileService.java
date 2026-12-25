@@ -76,6 +76,13 @@ public class McpProfileService {
         return send(user, HttpMethod.DELETE, "", null);
     }
 
+    public void deleteAccountData(User user) {
+        if (!configured) return;
+        JsonNode data = request(user, HttpMethod.DELETE, "", null, JsonNode.class);
+        if (data.path("active").asBoolean(true) || data.path("mercacount").asBoolean(true)
+                || data.path("mercadona").asBoolean(true)) throw new Failure(502);
+    }
+
     public Status revokeApplication(User user, String id) {
         if (!id.matches("[A-Za-z0-9_-]{1,128}") || !grants.revoke(user.getId(), id))
             throw new Failure(404);

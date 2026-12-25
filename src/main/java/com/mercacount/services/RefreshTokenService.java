@@ -80,7 +80,7 @@ public class RefreshTokenService {
             throw new IllegalArgumentException("Refresh token expired");
         }
 
-        if (!refreshToken.getUser().getEmail().equals(user.getEmail())) {
+        if (refreshToken.getUser().getId() != user.getId()) {
             throw new IllegalArgumentException("Refresh token does not belong to the user");
         }
 

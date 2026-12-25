@@ -4,6 +4,8 @@ import com.mercacount.dto.MeDtos.DeviceTokenRequest;
 import com.mercacount.dto.MeDtos.MeResponse;
 import com.mercacount.dto.MeDtos.UpdateMeRequest;
 import com.mercacount.services.CurrentUserService;
+import com.mercacount.services.AccountDeletionService;
+import com.mercacount.services.McpProfileService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -17,10 +19,21 @@ import java.security.Principal;
 public class MeController {
 
     private final CurrentUserService currentUser;
+    private final AccountDeletionService accountDeletion;
 
     @GetMapping
     public MeResponse me(Principal principal) {
         return MeResponse.from(currentUser.get(principal));
+    }
+
+    @DeleteMapping
+    public ResponseEntity<Void> delete(Principal principal) {
+        try {
+            accountDeletion.delete(currentUser.get(principal));
+            return ResponseEntity.noContent().build();
+        } catch (McpProfileService.Failure e) {
+            return ResponseEntity.status(503).build();
+        }
     }
 
     @PatchMapping

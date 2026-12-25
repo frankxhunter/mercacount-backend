@@ -1,16 +1,17 @@
 package com.mercacount.configuration;
 
-import com.mercacount.models.User;
+import com.mercacount.configuration.UserDetailsServiceImpl.AccountDetails;
 import com.mercacount.repositories.ListMemberRepository;
-import com.mercacount.repositories.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpHeaders;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.MessagingException;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
@@ -22,7 +23,9 @@ import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBr
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
+import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -35,8 +38,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private final JwtService jwtService;
     private final UserDetailsService userDetailsService;
-    private final UserRepository users;
     private final ListMemberRepository members;
+    private final ConcurrentHashMap<String, Long> sessions = new ConcurrentHashMap<>();
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
@@ -69,6 +72,24 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         });
     }
 
+    @Override
+    public void configureClientOutboundChannel(ChannelRegistration registration) {
+        registration.interceptors(new ChannelInterceptor() {
+            @Override
+            public Message<?> preSend(Message<?> message, MessageChannel channel) {
+                var headers = message.getHeaders();
+                String destination = SimpMessageHeaderAccessor.getDestination(headers);
+                if (destination == null || !destination.startsWith("/topic/lists/")) return message;
+                return canAccessList(SimpMessageHeaderAccessor.getSessionId(headers), destination) ? message : null;
+            }
+        });
+    }
+
+    @EventListener
+    public void disconnected(SessionDisconnectEvent event) {
+        sessions.remove(event.getSessionId());
+    }
+
     private void authenticate(StompHeaderAccessor accessor) {
         String header = accessor.getFirstNativeHeader(HttpHeaders.AUTHORIZATION);
         if (header == null || !header.startsWith("Bearer ")) {
@@ -81,15 +102,13 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 throw new MessagingException("Unauthorized");
             }
             UserDetails userDetails = userDetailsService.loadUserByUsername(username);
-            if (!jwtService.isAccessTokenValid(token, userDetails)) {
+            if (!(userDetails instanceof AccountDetails account) || !jwtService.isAccessTokenValid(token, account)) {
                 throw new MessagingException("Unauthorized");
             }
             UsernamePasswordAuthenticationToken authentication =
                     new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
             accessor.setUser(authentication);
-            if (accessor.getSessionAttributes() != null) {
-                accessor.getSessionAttributes().put("userEmail", username);
-            }
+            sessions.put(accessor.getSessionId(), account.accountId());
         } catch (MessagingException ex) {
             throw ex;
         } catch (RuntimeException ex) {
@@ -98,20 +117,16 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     }
 
     private void authorizeSubscription(StompHeaderAccessor accessor) {
-        String destination = accessor.getDestination();
+        if (!canAccessList(accessor.getSessionId(), accessor.getDestination())) {
+            throw new MessagingException("Forbidden");
+        }
+    }
+
+    private boolean canAccessList(String sessionId, String destination) {
         Matcher matcher = destination == null ? null : LIST_TOPIC.matcher(destination);
-        String email = accessor.getUser() != null ? accessor.getUser().getName() : null;
-        if (email == null && accessor.getSessionAttributes() != null) {
-            email = (String) accessor.getSessionAttributes().get("userEmail");
-        }
-        if (matcher == null || !matcher.matches() || email == null) {
-            throw new MessagingException("Forbidden");
-        }
-        User user = users.findByEmail(email).orElse(null);
-        Long listId = Long.valueOf(matcher.group(1));
-        if (user == null || !members.existsByListIdAndUserId(listId, user.getId())) {
-            throw new MessagingException("Forbidden");
-        }
+        Long accountId = sessionId == null ? null : sessions.get(sessionId);
+        return accountId != null && matcher != null && matcher.matches()
+                && members.existsByListIdAndUserId(Long.valueOf(matcher.group(1)), accountId);
     }
 
     @Override

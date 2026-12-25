@@ -2,6 +2,7 @@ package com.mercacount.controllers.impl;
 
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken.Payload;
 import com.mercacount.configuration.JwtService;
+import com.mercacount.configuration.UserDetailsServiceImpl.AccountDetails;
 import com.mercacount.controllers.AuthController;
 import com.mercacount.dto.GoogleToken;
 import com.mercacount.dto.RefreshTokenRequest;
@@ -21,7 +22,6 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.web.bind.annotation.RestController;
@@ -88,10 +88,8 @@ public class AuthControllerImpl implements AuthController {
     @Override
     public ResponseEntity<?> logIn(UserDto userDto, HttpServletRequest request) {
         Authentication auth = authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(userDto.getEmail(), userDto.getPassword()));
-        User user = userService.findByEmail(auth.getName())
-                .orElseThrow(() -> new IllegalArgumentException("User not found"));
-
-        return buildAuthResponse((UserDetails) auth.getPrincipal(), user.getEmail(), user);
+        AccountDetails account = (AccountDetails) auth.getPrincipal();
+        return buildAuthResponse(account, requireAccount(account));
     }
 
     @Override
@@ -110,11 +108,8 @@ public class AuthControllerImpl implements AuthController {
 
         saveUserIfNotExist(email);
 
-        UserDetails userDetails = userDetailsService.loadUserByUsername(email);
-        User user = userService.findByEmail(email)
-                .orElseThrow(() -> new IllegalArgumentException("User not found"));
-
-        return buildAuthResponse(userDetails, email, user);
+        AccountDetails account = (AccountDetails) userDetailsService.loadUserByUsername(email);
+        return buildAuthResponse(account, requireAccount(account));
     }
 
     @Override
@@ -122,14 +117,13 @@ public class AuthControllerImpl implements AuthController {
         try {
             String refreshToken = refreshTokenRequest.getRefreshToken();
             String email = jwtService.extractUsername(refreshToken);
-            UserDetails userDetails = userDetailsService.loadUserByUsername(email);
+            AccountDetails userDetails = (AccountDetails) userDetailsService.loadUserByUsername(email);
 
             if (!jwtService.isRefreshTokenValid(refreshToken, userDetails)) {
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Invalid refresh token");
             }
 
-            User user = userService.findByEmail(email)
-                    .orElseThrow(() -> new IllegalArgumentException("User not found"));
+            User user = requireAccount(userDetails);
 
             var session = refreshTokenService.getValidRefreshToken(refreshToken, user);
 
@@ -185,7 +179,12 @@ public class AuthControllerImpl implements AuthController {
         });
     }
 
-    private ResponseEntity<AuthResponse> buildAuthResponse(UserDetails userDetails, String email, User user) {
+    private User requireAccount(AccountDetails account) {
+        return userService.findById(account.accountId())
+                .orElseThrow(() -> new UsernameNotFoundException("User not found"));
+    }
+
+    private ResponseEntity<AuthResponse> buildAuthResponse(AccountDetails userDetails, User user) {
         String accessToken = jwtService.generateAccessToken(userDetails);
         String refreshToken = refreshTokenService.createRefreshToken(user);
 
@@ -197,7 +196,7 @@ public class AuthControllerImpl implements AuthController {
                         "Bearer",
                         jwtService.getAccessExpirationMs(),
                         jwtService.getRefreshExpirationMs(),
-                        email
+                        user.getEmail()
                 ));
     }
 }

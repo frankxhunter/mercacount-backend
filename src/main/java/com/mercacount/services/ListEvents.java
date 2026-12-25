@@ -3,6 +3,7 @@ package com.mercacount.services;
 import lombok.RequiredArgsConstructor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 @Service
 @RequiredArgsConstructor
@@ -16,6 +17,11 @@ public class ListEvents {
 
     public void ordersChanged(Long listId) {
         send(listId, new ListEvent("orders"));
+    }
+
+    @TransactionalEventListener
+    public void membershipChanged(AccountDeletionService.MembershipChanged event) {
+        send(event.listId(), new ListEvent("members"));
     }
 
     private void send(Long listId, ListEvent event) {

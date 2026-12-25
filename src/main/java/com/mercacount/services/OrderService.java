@@ -93,6 +93,7 @@ public class OrderService {
         order.setListId(listId);
         order.setPaidBy(request.paidBy());
         order.setShippingCents(request.shippingCents());
+        order.setShippingParticipantIds(memberIds.toArray(Long[]::new));
         order.setCreatedAt(Instant.now());
         order.setPurchaseDate(request.purchaseDate() != null ? request.purchaseDate()
                 : LocalDate.ofInstant(order.getCreatedAt(), ZoneId.of("Europe/Madrid")));
@@ -195,9 +196,13 @@ public class OrderService {
                 }
             }
 
-            long[] shippingParts = splitCents(order.getShippingCents(), memberIds.size());
-            for (int i = 0; i < memberIds.size(); i++) {
-                balances.merge(memberIds.get(i), -shippingParts[i], Long::sum);
+            List<Long> shippingParticipants = order.getShippingParticipantIds() == null
+                    ? memberIds : List.of(order.getShippingParticipantIds());
+            if (order.getShippingCents() > 0) {
+                long[] shippingParts = splitCents(order.getShippingCents(), shippingParticipants.size());
+                for (int i = 0; i < shippingParticipants.size(); i++) {
+                    balances.merge(shippingParticipants.get(i), -shippingParts[i], Long::sum);
+                }
             }
         }
 

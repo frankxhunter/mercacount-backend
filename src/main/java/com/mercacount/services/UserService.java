@@ -23,6 +23,10 @@ public class UserService {
         return repository.findByEmail(email);
     }
 
+    public Optional<User> findById(long id) {
+        return repository.findById(id);
+    }
+
     public User save(User user) {
         processPassword(user);
         user = repository.save(user);

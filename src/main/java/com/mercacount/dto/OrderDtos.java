@@ -57,12 +57,14 @@ public final class OrderDtos {
             LocalDate purchaseDate,
             Long paidBy,
             int shippingCents,
+            List<Long> shippingParticipantIds,
             int totalCents,
             List<OrderLineResponse> lines) {
 
         public static OrderResponse from(ShoppingOrder order) {
             return new OrderResponse(order.getId(), order.getCreatedAt(), order.getPurchaseDate(), order.getPaidBy(),
-                    order.getShippingCents(), order.getTotalCents(),
+                    order.getShippingCents(), order.getShippingParticipantIds() == null
+                            ? null : List.of(order.getShippingParticipantIds()), order.getTotalCents(),
                     order.getLines().stream().map(OrderLineResponse::from).toList());
         }
     }

@@ -35,6 +35,7 @@ class McpProfileControllerTest {
     private static final String ID = "77309df1-213a-4442-9f22-d57db76be70d";
     private final McpGrants grants = mock(McpGrants.class);
     private boolean linked;
+    private boolean profileDeleted;
     private String precondition;
     private int postStatus = 200;
 
@@ -54,6 +55,8 @@ class McpProfileControllerTest {
                     "{\"active\":" + !method.equals("GET") + ",\"mercacount\":true,\"mercadona\":false," +
                             "\"suffix\":\"bbbbbb\",\"apiKey\":\"" + KEY + "\"}";
             if (method.equals("GET") && !linked) value = value.replace("mercacount\":true", "mercacount\":false");
+            if (profileDeleted && method.equals("DELETE") && exchange.getRequestURI().getPath().equals("/profiles/42"))
+                value = "{\"active\":false,\"mercacount\":false,\"mercadona\":false}";
             if (exchange.getRequestURI().getPath().endsWith("/proposals/" + ID)) value = method.equals("POST")
                     ? "{\"ok\":true}" : "{\"previewId\":\"" + ID + "\",\"changes\":[],\"covered\":[],\"skipped\":[],\"apiKey\":\"secret\"}";
             exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -136,5 +139,13 @@ class McpProfileControllerTest {
         var service = new McpProfileService(grants, false, tokens, "", "https://example.test");
         assertEquals(503, assertThrows(McpProfileService.Failure.class, () -> service.linkMercaCount(user, true)).status);
         verifyNoInteractions(tokens);
+    }
+
+    @Test void accountDeletionRequiresConfirmationThatTheWorkerProfileIsEmpty() {
+        var service = new McpProfileService(grants, true, tokens, "c".repeat(64), "http://127.0.0.1:" + server.getAddress().getPort());
+        assertEquals(502, assertThrows(McpProfileService.Failure.class, () -> service.deleteAccountData(user)).status);
+        profileDeleted = true;
+        service.deleteAccountData(user);
+        assertEquals(List.of("DELETE /profiles/42 ", "DELETE /profiles/42 "), requests);
     }
 }

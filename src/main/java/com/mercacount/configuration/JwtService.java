@@ -2,6 +2,7 @@ package com.mercacount.configuration;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mercacount.configuration.UserDetailsServiceImpl.AccountDetails;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -37,7 +38,7 @@ public class JwtService {
         this.refreshExpirationMs = refreshExpirationMs;
     }
 
-    public String generateAccessToken(UserDetails userDetails) {
+    public String generateAccessToken(AccountDetails account) {
         Instant now = Instant.now();
         Instant expiration = now.plusMillis(accessExpirationMs);
 
@@ -47,8 +48,9 @@ public class JwtService {
         );
 
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("sub", userDetails.getUsername());
-        payload.put("roles", userDetails.getAuthorities().stream()
+        payload.put("sub", account.getUsername());
+        payload.put("uid", account.accountId());
+        payload.put("roles", account.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .toList());
         payload.put("token_type", "access");
@@ -89,28 +91,27 @@ public class JwtService {
         return getClaims(token).get("sub", String.class);
     }
 
-    public String extractTokenType(String token) {
-        return getClaims(token).get("token_type", String.class);
-    }
-
     public String extractTokenId(String token) {
         return getClaims(token).get("jti", String.class);
     }
 
     public boolean isAccessTokenValid(String token, UserDetails userDetails) {
-        return isTokenValid(token, userDetails, "access");
+        JwtClaims claims = getClaims(token);
+        Number accountId = claims.get("uid", Number.class);
+        return userDetails instanceof AccountDetails account && accountId != null
+                && account.accountId() == accountId.longValue() && isTokenValid(claims, account, "access");
     }
 
     public boolean isRefreshTokenValid(String token, UserDetails userDetails) {
-        return isTokenValid(token, userDetails, "refresh");
+        return isTokenValid(getClaims(token), userDetails, "refresh");
     }
 
-    private boolean isTokenValid(String token, UserDetails userDetails, String expectedType) {
-        String username = extractUsername(token);
-        String tokenType = extractTokenType(token);
+    private boolean isTokenValid(JwtClaims claims, UserDetails userDetails, String expectedType) {
+        String username = claims.get("sub", String.class);
+        String tokenType = claims.get("token_type", String.class);
         return userDetails.getUsername().equals(username)
                 && expectedType.equals(tokenType)
-                && !isTokenExpired(token);
+                && !claims.getExpiration().before(new Date());
     }
 
     public long getAccessExpirationMs() {
@@ -119,11 +120,6 @@ public class JwtService {
 
     public long getRefreshExpirationMs() {
         return refreshExpirationMs;
-    }
-
-    private boolean isTokenExpired(String token) {
-        Date expiration = getClaims(token).getExpiration();
-        return expiration.before(new Date());
     }
 
     private JwtClaims getClaims(String token) {

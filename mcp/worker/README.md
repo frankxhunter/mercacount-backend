@@ -153,6 +153,7 @@ Las altas de sesión de MercaCount con `If-None-Match: *` rechazan con 409 la su
 | GET | `/profiles/{id}/proposals/{uuid}` | Devuelve la vista previa vigente con asistente y vencimiento |
 | POST | `/profiles/{id}/proposals/{uuid}` | Recibe `{"approved":true}` para aprobar y `{"approved":false}` para cancelar |
 | DELETE | `/profiles/{id}/grants/{grantId}` | Invalida la propuesta de esa autorización tras revocarla en Spring |
+| DELETE | `/profiles/{id}` | Elimina la clave de perfil, las copias de ambas sesiones y las propuestas del perfil. Spring también usa esta ruta al borrar la cuenta |
 
 ## OAuth y publicación gradual
 

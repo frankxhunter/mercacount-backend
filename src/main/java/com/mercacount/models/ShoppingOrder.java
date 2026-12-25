@@ -30,6 +30,9 @@ public class ShoppingOrder {
     @Column(name = "shipping_cents", nullable = false)
     private int shippingCents;
 
+    @Column(name = "shipping_participant_ids")
+    private Long[] shippingParticipantIds;
+
     @Column(name = "total_cents", nullable = false)
     private int totalCents;
 

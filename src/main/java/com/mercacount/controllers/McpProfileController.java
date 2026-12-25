@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
@@ -72,8 +73,11 @@ public class McpProfileController {
     }
 
     @PutMapping("/mercadona")
+    @Transactional
     public ResponseEntity<Status> linkShop(Principal principal, @RequestBody ShopInput input) {
-        return result(profiles.linkShop(users.get(principal), input.refreshToken(), input.deviceId()));
+        var user = users.get(principal);
+        users.lockForIntegration(user);
+        return result(profiles.linkShop(user, input.refreshToken(), input.deviceId()));
     }
 
     @DeleteMapping("/{provider:mercacount|mercadona}")

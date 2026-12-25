@@ -25,14 +25,20 @@ public class UserDetailsServiceImpl implements UserDetailsService {
                 new UsernameNotFoundException("User details not found for the user with email: " + username));
         List<GrantedAuthority> authorities = List.of(new SimpleGrantedAuthority(user.getRole().toString()));
 
-        return new org.springframework.security.core.userdetails
-                .User(user.getEmail(),
-                user.getPassword() != null ? user.getPassword() : "",
-                user.isEmailVerified(),
-                true,
-                true,
-                true,
-                authorities);
+        return new AccountDetails(user, authorities);
     }
 
+    public static final class AccountDetails extends org.springframework.security.core.userdetails.User {
+        private final long accountId;
+
+        private AccountDetails(User user, List<GrantedAuthority> authorities) {
+            super(user.getEmail(), user.getPassword() != null ? user.getPassword() : "",
+                    user.isEmailVerified(), true, true, true, authorities);
+            accountId = user.getId();
+        }
+
+        public long accountId() {
+            return accountId;
+        }
+    }
 }

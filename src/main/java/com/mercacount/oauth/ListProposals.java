@@ -3,6 +3,9 @@ package com.mercacount.oauth;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import com.mercacount.dto.ItemDtos.*;
 import com.mercacount.models.Item;
 import com.mercacount.models.User;
@@ -179,6 +182,32 @@ public class ListProposals {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override public void afterCommit() { events.itemsChanged(list); }
         });
+    }
+
+    public void forgetParticipant(long userId) {
+        var previews = db.query("""
+                select id, preview from mcp_list_proposal
+                where owner_id <> ? and jsonb_path_exists(
+                    cast(preview as jsonb), '$.*[*].participantIds[*] ? (@ == $account)',
+                    jsonb_build_object('account', cast(? as bigint))
+                ) order by id for update
+                """, (rs, i) -> Map.entry(rs.getString("id"), rs.getString("preview")), userId, userId);
+        for (var entry : previews) {
+            JsonNode preview = decode(entry.getValue(), JsonNode.class);
+            for (String section : List.of("changes", "covered")) {
+                for (JsonNode line : preview.path(section)) {
+                    if (!(line.path("participants") instanceof ArrayNode names)) continue;
+                    var ids = line.path("participantIds");
+                    for (int i = 0; i < Math.min(ids.size(), names.size()); i++) {
+                        if (ids.get(i).asLong() == userId) names.set(i, TextNode.valueOf("Antiguo miembro"));
+                    }
+                }
+            }
+            db.update("""
+                    update mcp_list_proposal set preview = ?,
+                    status = case when status = 'pending' then 'cancelled' else status end where id = ?
+                    """, encode(preview), entry.getKey());
+        }
     }
 
     @Scheduled(fixedDelay = 3600000, initialDelay = 3600000)

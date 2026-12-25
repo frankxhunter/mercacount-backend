@@ -1,10 +1,12 @@
 package com.mercacount.services;
 
+import com.mercacount.configuration.UserDetailsServiceImpl.AccountDetails;
 import com.mercacount.exceptions.ResourceNotFoundException;
 import com.mercacount.models.User;
 import com.mercacount.repositories.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.security.core.Authentication;
 
 import java.security.Principal;
 
@@ -16,6 +18,10 @@ public class CurrentUserService {
     private final WarehouseService warehouseService;
 
     public User get(Principal principal) {
+        if (principal instanceof Authentication auth && auth.getPrincipal() instanceof AccountDetails account) {
+            return users.findById(account.accountId())
+                    .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        }
         return users.findByEmail(principal.getName())
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
     }
@@ -35,5 +41,10 @@ public class CurrentUserService {
     public void setDeviceToken(User user, String token) {
         user.setDeviceToken(token);
         users.save(user);
+    }
+
+    public void lockForIntegration(User user) {
+        users.lockForIntegration(user.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
     }
 }
