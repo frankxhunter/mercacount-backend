@@ -9,7 +9,12 @@ import java.util.regex.Pattern;
 
 /** Parse once, enforce constraints before ranking and paginate across stores. */
 public final class ProductSearch {
-    private static final Pattern PRICE = Pattern.compile("\\b(menos de|hasta|maximo|por debajo de)\\s*(\\d{1,7}(?:[.,]\\d{1,2})?)\\s*(?:euros?\\b|€)?");
+    private static final String AMOUNT = "(\\d{1,7}(?:[.,]\\d{1,2})?)(?![.,]?\\d)(?:\\s*(?:euros?\\b|€)|\\b)";
+    private static final String NOT_SIZE = "(?!\\s*(?:kg|kilos?|kilogramos?|g|gr|gramos?|ml|cl|l|litros?|uds?|unidades?)\\b)";
+    private static final Pattern RANGE = Pattern.compile("\\b(?:de )?(?:entre|de) " + AMOUNT + " (?:y|a) " + AMOUNT + NOT_SIZE);
+    private static final Pattern PRICE = Pattern.compile(
+            "(?:\\bde )?(\\b(?:menos de|hasta|maximo|por debajo de|mas de|desde|minimo|al menos|por encima de|a partir de)|>=|<=|>|<|≥|≤)\\s*"
+                    + AMOUNT + NOT_SIZE);
     private static final Pattern SIZE = Pattern.compile("\\b(\\d{1,6}(?:[.,]\\d+)?)\\s*(kg|kilos?|kilogramos?|g|gr|gramos?|ml|cl|l|litros?|uds?|unidades?)\\b");
     private static final Pattern CHEAP = Pattern.compile("\\b(?:mas )?(?:barat[oa]s?|economic[oa]s?)\\b");
     private static final Pattern STORE = Pattern.compile("\\b(lidl|mercadona)\\b");
@@ -34,7 +39,7 @@ public final class ProductSearch {
     }
 
     private final String store, size, phrase;
-    private final int maximum;
+    private final int minimum, maximum;
     private final boolean cheap, allowRelated;
     private final List<String> terms;
     private final List<Pattern> needs;
@@ -43,9 +48,27 @@ public final class ProductSearch {
     public ProductSearch(String query) {
         String q = TextNormalizer.normalize(query).replaceAll("\\bun (kilo|litro)\\b","1 $1")
                 .replaceAll("\\b(?:una )?docena\\b","12 ud");
-        var price = PRICE.matcher(q);
-        maximum = price.find() ? new BigDecimal(price.group(2).replace(',','.')).movePointRight(2).intValueExact()
-                - (price.group(1).startsWith("menos") || price.group(1).startsWith("por") ? 1 : 0) : Integer.MAX_VALUE;
+        int low = 0, high = Integer.MAX_VALUE;
+        boolean filtered = false;
+        var range = RANGE.matcher(q);
+        while (range.find()) {
+            low = Math.max(low, cents(range.group(1)));
+            high = Math.min(high, cents(range.group(2)));
+        }
+        var price = PRICE.matcher(range.replaceAll(" "));
+        while (price.find()) {
+            filtered = true;
+            int value = cents(price.group(2));
+            switch (price.group(1)) {
+                case "mas de", "por encima de", ">" -> low = Math.max(low, value + 1);
+                case "desde", "minimo", "al menos", "a partir de", ">=", "≥" -> low = Math.max(low, value);
+                case "menos de", "por debajo de", "<" -> high = Math.min(high, value - 1);
+                default -> high = Math.min(high, value);
+            }
+        }
+        // Zero marks an unknown price in the catalog.
+        minimum = filtered || high < Integer.MAX_VALUE ? Math.max(1, low) : 0;
+        maximum = high;
         q = price.replaceAll(" ");
         var shop = STORE.matcher(q);
         store = shop.find() ? shop.group() : null;
@@ -62,6 +85,10 @@ public final class ProductSearch {
         needs = NEEDS.entrySet().stream().filter(e -> e.getKey().matcher(phrase).find()).map(Map.Entry::getValue).toList();
         allowRelated = restrictions.isEmpty() && phrase.length() >= 4 &&
                 !phrase.matches(".*\\b(sin|entera|desnatada|semidesnatada|zero|light|vegano|vegana|gluten|lactosa|azucar|integral|descafeinado|semi)\\b.*");
+    }
+
+    private static int cents(String amount) {
+        return new BigDecimal(amount.replace(',', '.')).movePointRight(2).intValueExact();
     }
 
     public String lookupTerm() {
@@ -82,7 +109,8 @@ public final class ProductSearch {
 
     private boolean fits(SearchResult p) {
         if (store != null && !store.equals(p.store())) return false;
-        if (p.unitPriceCents() > maximum || ((cheap || maximum < Integer.MAX_VALUE) && p.unitPriceCents() <= 0)) return false;
+        int price = p.unitPriceCents();
+        if (price < minimum || price > maximum || (cheap && price <= 0)) return false;
         if (size == null) return true;
         var m = SIZE.matcher(TextNormalizer.normalize(p.name() + " " + p.packaging()).replace("×"," ").replaceAll("(?<=\\d)x"," "));
         while (m.find()) if (measure(m.group(1),m.group(2)).equals(size)) return true;
@@ -94,7 +122,7 @@ public final class ProductSearch {
     public Page<SearchResult> rank(List<SearchResult> products, Pageable page, ToDoubleFunction<String> similarity,
                                    Map<Long, Double> affinity) {
         List<Hit> hits = new ArrayList<>();
-        if (terms.isEmpty() && store == null && size == null && !cheap && maximum == Integer.MAX_VALUE)
+        if (terms.isEmpty() && store == null && size == null && !cheap && minimum == 0 && maximum == Integer.MAX_VALUE)
             return Page.empty(page);
         Set<String> priceUnits = new HashSet<>();
         for (var p : products) {

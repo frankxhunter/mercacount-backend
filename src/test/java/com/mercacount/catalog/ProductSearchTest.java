@@ -46,6 +46,25 @@ class ProductSearchTest {
         assertTrue(page.getContent().getFirst().related());
     }
 
+    @Test void priceBoundariesAndRanges() {
+        var items = List.of(product(1,"Leche","1 l",299), product(2,"Leche","1 l",300),
+                product(3,"Leche","1 l",301), product(4,"Leche","Pack-6",576),
+                product(5,"Leche","",0), product(6,"3 bocadillos","",490));
+        java.util.function.Function<String,List<Long>> search = q -> new ProductSearch(q)
+                .rank(items,PageRequest.of(0,20), n -> 0,Map.of()).stream().map(SearchResult::id).toList();
+        for (String q : List.of("Leche de mas de 3€","leche más de 3 euros","leche >3€","leche por encima de 3"))
+            assertEquals(List.of(3L,4L),search.apply(q),q);
+        assertEquals(List.of(2L,3L,4L),search.apply("leche desde 3€"));
+        assertEquals(List.of(2L,3L),search.apply("leche entre 3 € y 3,01 euros"));
+        assertEquals(List.of(1L,2L),search.apply("leche de 2.99 a 3€"));
+        assertEquals(List.of(1L),search.apply("leche <3€"));
+        assertEquals(List.of(2L),search.apply("leche >=3 y <=3"));
+        assertEquals(List.of(2L),search.apply("leche de Lidl desde 3€"));
+        assertEquals(List.of(3L),search.apply("leche 1l >3€"));
+        assertTrue(search.apply("leche desde 5 hasta 3").isEmpty());
+        assertEquals("leche",new ProductSearch("Leche de mas de 3€").semanticQuery());
+    }
+
     @Test void filters() {
         assertEquals(List.of(1L),find("leche 1000 ml"));
         assertEquals(List.of(2L),find("leche 0,5l"));

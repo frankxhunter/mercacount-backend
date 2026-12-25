@@ -151,6 +151,27 @@ class ProductRepositorySearchTest {
         assertEquals(whole.getId(), suggestions.getContent().getFirst().id());
     }
 
+    @Test
+    void filtersPricesBeforeCombiningAndPagingStores() {
+        var mercadona = em.persist(new Warehouse("mercadona", "price-test"));
+        var lidl = em.persist(new Warehouse("lidl", "price-test"));
+        save(mercadona, "Leche entera").setUnitPriceCents(300);
+        save(mercadona, "Leche entera Hacendado").setUnitPriceCents(576);
+        var pack = save(lidl, "Leche entera Milbona");
+        pack.setUnitPriceCents(301);
+        pack.setImageUrl("https://www.lidl.es/assets/gcp1.png");
+        em.flush();
+        var ids = List.of(mercadona.getId(), lidl.getId());
+        var first = products.searchRanked(ids, 1L, "Leche de mas de 3€", PageRequest.of(0, 1));
+        var second = products.searchRanked(ids, 1L, "Leche de mas de 3€", PageRequest.of(1, 1));
+        assertEquals(2, first.getTotalElements());
+        assertEquals(List.of(301, 576), java.util.stream.Stream.concat(first.stream(), second.stream())
+                .map(SearchResult::unitPriceCents).sorted().toList());
+        for (Long id : ids) {
+            assertEquals(1, products.searchRanked(id, 1L, "leche >3€", PageRequest.of(0, 10)).getTotalElements());
+        }
+    }
+
     private User memberUser() {
         User user = new User();
         user.setRole(Roles.USER);
