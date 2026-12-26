@@ -19,6 +19,10 @@ public class ListEvents {
         send(listId, new ListEvent("orders"));
     }
 
+    public void appearanceChanged(Long listId) {
+        send(listId, new ListEvent("appearance"));
+    }
+
     @TransactionalEventListener
     public void membershipChanged(AccountDeletionService.MembershipChanged event) {
         send(event.listId(), new ListEvent("members"));

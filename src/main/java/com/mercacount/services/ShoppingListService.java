@@ -8,6 +8,7 @@ import com.mercacount.models.ShoppingList;
 import com.mercacount.models.User;
 import com.mercacount.repositories.ListMemberRepository;
 import com.mercacount.repositories.ShoppingListRepository;
+import com.mercacount.repositories.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +25,7 @@ public class ShoppingListService {
 
     private final ShoppingListRepository lists;
     private final ListMemberRepository members;
+    private final UserRepository users;
 
     static String validateStore(String store) {
         String value = store.trim().toLowerCase(java.util.Locale.ROOT);
@@ -33,17 +35,28 @@ public class ShoppingListService {
     }
 
     @Transactional
-    public ShoppingList create(User user, String name, String defaultStore) {
+    public ShoppingList create(User user, String name, String defaultStore, String emoji) {
         ShoppingList list = new ShoppingList();
         list.setName(name.trim());
         if (defaultStore != null && !defaultStore.isBlank()) {
             list.setDefaultStore(validateStore(defaultStore));
         }
-        list.setCreatedBy(user);
+        // Serializa las altas de una misma cuenta antes de consultar y guardar el emoji.
+        User creator = users.findForUpdateById(user.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        list.setEmoji(emoji == null
+                ? suggestEmoji(creator, list.getName())
+                : ListEmoji.validate(emoji));
+        list.setCreatedBy(creator);
         list.setCreatedAt(Instant.now());
         list = lists.save(list);
         addMember(list, user);
         return list;
+    }
+
+    @Transactional(readOnly = true)
+    public String suggestEmoji(User user, String name) {
+        return ListEmoji.suggest(name.trim(), lists.findEmojisByMember(user.getId()));
     }
 
     @Transactional(readOnly = true)
@@ -69,7 +82,7 @@ public class ShoppingListService {
     }
 
     @Transactional
-    public ShoppingList update(Long listId, User user, String name, String defaultStore) {
+    public ShoppingList update(Long listId, User user, String name, String defaultStore, String emoji) {
         ShoppingList list = requireMembership(listId, user);
         if (name != null) {
             if (name.isBlank()) {
@@ -82,6 +95,9 @@ public class ShoppingListService {
             if (!"both".equals(store) && lists.incompatibleItems(listId, store) > 0)
                 throw new BadRequestException("List contains products from another store");
             list.setDefaultStore(store);
+        }
+        if (emoji != null) {
+            list.setEmoji(ListEmoji.validate(emoji));
         }
         return lists.save(list);
     }

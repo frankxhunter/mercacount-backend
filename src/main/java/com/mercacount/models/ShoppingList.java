@@ -23,6 +23,9 @@ public class ShoppingList {
     @Column(name = "default_store", nullable = false, length = 30)
     private String defaultStore = "mercadona";
 
+    @Column(length = 32)
+    private String emoji;
+
     public boolean accepts(String store) {
         return "both".equals(defaultStore) || defaultStore.equals(store);
     }

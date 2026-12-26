@@ -15,7 +15,7 @@ import static org.mockito.Mockito.*;
 class ListStoresTest {
     private final ShoppingListRepository lists = mock(ShoppingListRepository.class);
     private final ListMemberRepository members = mock(ListMemberRepository.class);
-    private final ShoppingListService service = new ShoppingListService(lists, members);
+    private final ShoppingListService service = new ShoppingListService(lists, members, mock(UserRepository.class));
     private final ShoppingList list = new ShoppingList();
     private final User user = new User();
 
@@ -29,18 +29,18 @@ class ListStoresTest {
     void existingListsCanExpandButCannotHideItems() {
         assertTrue(list.accepts("mercadona"));
         assertFalse(list.accepts("lidl"));
-        service.update(2L, user, null, "both");
+        service.update(2L, user, null, "both", null);
         assertTrue(list.accepts("lidl"));
         assertTrue(list.accepts("mercadona"));
         when(lists.incompatibleItems(2L, "lidl")).thenReturn(1L);
-        assertThrows(BadRequestException.class, () -> service.update(2L, user, null, "lidl"));
-        assertThrows(BadRequestException.class, () -> service.update(2L, user, null, "unknown"));
+        assertThrows(BadRequestException.class, () -> service.update(2L, user, null, "lidl", null));
+        assertThrows(BadRequestException.class, () -> service.update(2L, user, null, "unknown", null));
         assertEquals("both", list.getDefaultStore());
     }
 
     @Test
     void cannotInsertMercadonaIntoLidlList() {
-        service.update(2L, user, null, "lidl");
+        service.update(2L, user, null, "lidl", null);
         var products = mock(ProductRepository.class);
         var items = mock(ItemRepository.class);
         var itemService = new ItemService(items, products, members, service);

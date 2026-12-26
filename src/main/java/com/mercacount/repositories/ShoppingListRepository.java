@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Set;
 
 public interface ShoppingListRepository extends JpaRepository<ShoppingList, Long> {
     @Query("select count(i) from Item i where i.listId = :id and i.product.warehouse.store <> :store")
@@ -16,4 +17,7 @@ public interface ShoppingListRepository extends JpaRepository<ShoppingList, Long
 
     @Query("select m.list from ListMember m where m.user.id = :userId order by m.list.createdAt desc")
     List<ShoppingList> findAllByMember(@Param("userId") Long userId);
+
+    @Query("select distinct m.list.emoji from ListMember m where m.user.id = :userId and m.list.emoji is not null")
+    Set<String> findEmojisByMember(@Param("userId") Long userId);
 }

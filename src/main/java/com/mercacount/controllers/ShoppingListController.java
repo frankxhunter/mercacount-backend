@@ -3,6 +3,7 @@ package com.mercacount.controllers;
 import com.mercacount.dto.ListDtos.*;
 import com.mercacount.models.ShoppingList;
 import com.mercacount.services.CurrentUserService;
+import com.mercacount.services.ListEvents;
 import com.mercacount.services.ShoppingListService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,7 @@ public class ShoppingListController {
 
     private final CurrentUserService currentUser;
     private final ShoppingListService service;
+    private final ListEvents events;
 
     @GetMapping
     public List<ListResponse> myLists(Principal principal) {
@@ -29,7 +31,12 @@ public class ShoppingListController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ListResponse create(Principal principal, @RequestBody @Valid CreateListRequest body) {
-        return toResponse(service.create(currentUser.get(principal), body.name(), body.defaultStore()));
+        return toResponse(service.create(currentUser.get(principal), body.name(), body.defaultStore(), body.emoji()));
+    }
+
+    @PostMapping("/emoji-suggestion")
+    public EmojiSuggestionResponse suggestEmoji(Principal principal, @RequestBody @Valid EmojiSuggestionRequest body) {
+        return new EmojiSuggestionResponse(service.suggestEmoji(currentUser.get(principal), body.name()));
     }
 
     @GetMapping("/{id}")
@@ -39,7 +46,11 @@ public class ShoppingListController {
 
     @PatchMapping("/{id}")
     public ListResponse update(Principal principal, @PathVariable Long id, @RequestBody @Valid UpdateListRequest body) {
-        return toResponse(service.update(id, currentUser.get(principal), body.name(), body.defaultStore()));
+        ShoppingList list = service.update(id, currentUser.get(principal), body.name(), body.defaultStore(), body.emoji());
+        if (body.emoji() != null) {
+            events.appearanceChanged(id);
+        }
+        return toResponse(list);
     }
 
     @DeleteMapping("/{id}")

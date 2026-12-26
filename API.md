@@ -168,16 +168,19 @@ Aplica la misma regla de salida que `POST /api/lists/{id}/leave`. Las listas com
 
 `ListResponse`:
 ```json
-{ "id": 1, "name": "Casa", "defaultStore": "mercadona", "createdBy": 1, "createdAt": "2026-11-29T00:08:43.219Z", "memberCount": 2 }
+{ "id": 1, "name": "Casa", "emoji": "🏠", "defaultStore": "mercadona", "createdBy": 1, "createdAt": "2026-11-29T00:08:43.219Z", "memberCount": 2 }
 ```
 
 | Petición | Detalle |
 |---|---|
 | `GET /api/lists` | Lista de `ListResponse` de las listas de las que eres miembro, la más reciente primero |
-| `POST /api/lists` | Cuerpo `{ "name": "Casa", "defaultStore": "mercadona" }`. `name` obligatorio (≤60), `defaultStore` opcional (≤30, por defecto `mercadona`). `201` con `ListResponse`. Quien crea la lista es miembro y creador |
+| `POST /api/lists` | Cuerpo `{ "name": "Casa", "defaultStore": "mercadona" }`. `name` obligatorio (≤60), `defaultStore` opcional (≤30, por defecto `mercadona`). `201` con `ListResponse`. Acepta `emoji` opcional. Quien crea la lista es miembro y creador |
+| `POST /api/lists/emoji-suggestion` | Cuerpo `{ "name": "Casa" }` con nombre obligatorio (≤60). Devuelve `200` con `{ "emoji": "🏠" }` o `{ "emoji": null }` si se agotaron los emojis. La consulta requiere sesión y no crea ni reserva nada |
 | `GET /api/lists/{id}` | `200` con `ListResponse`; `404` si no existe o no eres miembro |
-| `PATCH /api/lists/{id}` | Cuerpo con `name` y/o `defaultStore` (opcionales; 1–60 y 1–30; en blanco → `400`). Cualquier miembro puede. Devuelve `ListResponse` |
+| `PATCH /api/lists/{id}` | Cuerpo con `name`, `defaultStore` y/o `emoji` (opcionales; 1–60 y 1–30; en blanco → `400`). Cualquier miembro puede. Devuelve `ListResponse` |
 | `DELETE /api/lists/{id}` | `204`. Solo el creador; otro miembro recibe `403` `Only the creator can delete the list` |
+
+Si se omite `emoji` al crear la lista, el servidor elige un emoji libre entre los que mejor coinciden con el nombre. Si no queda ninguna coincidencia libre, elige otro de la selección, dando preferencia a 🛒, 🧺 y 📝. Se consideran las listas de las que la persona es miembro. Si ya usa todos los emojis, la API devuelve `"emoji": null`. Una elección manual puede repetir el emoji de otra lista. En `PATCH`, omitirlo o enviarlo como `null` conserva el valor actual. V15 asigna un emoji a las listas anteriores que carecen de uno cuando queda una opción libre para sus miembros. El selector acepta 🛒 🧺 🏠 👪 🪴 🎒 📝 ☕ 🍞 🥛 🍎 🥦 🥗 🍕 🍝 🍷 🔥 🎂 🎉 🎁 🎄 🏕️ ⛰️ 🏖️ 🧳 ✈️ 🐾 🍼 🧽 💊. Los valores fuera de esta selección reciben `400`.
 
 `defaultStore` admite `mercadona` (por defecto), `lidl` o `both`. La API rechaza con `400` añadir un artículo de otra tienda o limitar una lista que contiene artículos incompatibles, también si están programados. Cada línea del historial conserva su `store`. La exportación a Mercadona solo incluye sus artículos activos.
 
@@ -331,7 +334,7 @@ Recibe el array de saldos negativos de GET con userId y balanceCents. Solo el ú
 - Endpoint STOMP sobre WebSocket nativo: `ws://<host>/ws`.
 - Frame `CONNECT` con cabecera `Authorization: Bearer <accessToken>` (obligatoria).
 - Suscríbete a `/topic/lists/{id}`; solo se permite si eres miembro.
-- Mensajes `{"type":"items"}`, `{"type":"orders"}` o `{"type":"members"}`. El último indica que hay que volver a cargar la lista y sus miembros.
+- Mensajes `{"type":"items"}`, `{"type":"orders"}`, `{"type":"members"}` y `{"type":"appearance"}`. Con `members` se vuelve a cargar la lista y sus miembros. Con `appearance` se consulta el icono actualizado en `GET /api/lists/{id}`.
 
 ## 10. Tipos TypeScript
 
@@ -341,7 +344,7 @@ export interface AuthResponse {
   expiresInMs: number; refreshExpiresInMs: number; email: string;
 }
 export interface Me { id: number; email: string; displayName: string | null; postalCode: string | null; emailVerified: boolean; }
-export interface ShoppingList { id: number; name: string; defaultStore: string; createdBy: number; createdAt: string; memberCount: number; }
+export interface ShoppingList { id: number; name: string; emoji: string | null; defaultStore: string; createdBy: number; createdAt: string; memberCount: number; }
 export interface Member { userId: number; email: string; displayName: string | null; joinedAt: string; }
 export interface Invitation { id: number; code: string; link: string; expiresAt: string; revoked: boolean; }
 export interface Product {
