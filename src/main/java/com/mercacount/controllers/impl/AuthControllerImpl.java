@@ -1,6 +1,5 @@
 package com.mercacount.controllers.impl;
 
-import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken.Payload;
 import com.mercacount.configuration.JwtService;
 import com.mercacount.configuration.UserDetailsServiceImpl.AccountDetails;
 import com.mercacount.controllers.AuthController;
@@ -10,7 +9,7 @@ import com.mercacount.dto.UserDto;
 import com.mercacount.models.Roles;
 import com.mercacount.models.User;
 import com.mercacount.services.EmailVerificationService;
-import com.mercacount.services.GoogleTokenVerifier;
+import com.mercacount.services.GoogleAccounts;
 import com.mercacount.services.RefreshTokenService;
 import com.mercacount.services.UserService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -38,7 +37,7 @@ public class AuthControllerImpl implements AuthController {
     private UserService userService;
 
     @Autowired
-    private GoogleTokenVerifier googleVerifier;
+    private GoogleAccounts googleAccounts;
 
     @Autowired
     private AuthenticationManager authenticationManager;
@@ -102,14 +101,17 @@ public class AuthControllerImpl implements AuthController {
     }
 
     @Override
-    public ResponseEntity<?> googleLogin(GoogleToken googleToken, HttpServletRequest request) throws Exception {
-        Payload payload = googleVerifier.verify(googleToken.getToken());
-        String email = payload.getEmail();
-
-        saveUserIfNotExist(email);
-
-        AccountDetails account = (AccountDetails) userDetailsService.loadUserByUsername(email);
-        return buildAuthResponse(account, requireAccount(account));
+    public ResponseEntity<?> googleLogin(GoogleToken googleToken, HttpServletRequest request) {
+        Optional<User> result = googleAccounts.login(googleToken.getToken(), googleToken.getRecoveryCode());
+        if (result.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body("GOOGLE_RECOVERY_REQUIRED");
+        }
+        User user = result.get();
+        AccountDetails account = (AccountDetails) userDetailsService.loadUserByUsername(user.getEmail());
+        if (account.accountId() != user.getId()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Invalid Google account");
+        }
+        return buildAuthResponse(account, user);
     }
 
     @Override
@@ -166,17 +168,6 @@ public class AuthControllerImpl implements AuthController {
         }
         SecurityContextHolder.clearContext();
         return ResponseEntity.ok("Logout successfully. Delete the access token on the client side.");
-    }
-
-    private void saveUserIfNotExist(String email) {
-        userService.findByEmail(email).orElseGet(() -> {
-            User newUser = new User();
-            newUser.setEmail(email);
-            newUser.setPassword("");
-            newUser.setRole(Roles.USER);
-            newUser.setEmailVerified(true);
-            return userService.save(newUser);
-        });
     }
 
     private User requireAccount(AccountDetails account) {

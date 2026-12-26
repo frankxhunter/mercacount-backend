@@ -9,11 +9,14 @@ public final class MeDtos {
     private MeDtos() {
     }
 
-    public record MeResponse(Long id, String email, String displayName, String postalCode, boolean emailVerified) {
+    public record MeResponse(Long id, String email, String displayName, String postalCode, boolean emailVerified, boolean googleLinked) {
         public static MeResponse from(User u) {
-            return new MeResponse(u.getId(), u.getEmail(), u.getDisplayName(), u.getPostalCode(), u.isEmailVerified());
+            return new MeResponse(u.getId(), u.getEmail(), u.getDisplayName(), u.getPostalCode(), u.isEmailVerified(), u.getGoogleSubject() != null);
         }
     }
+
+    public record GoogleLinkRequest(@NotBlank @Size(max = 8192) String token,
+                                    @NotBlank @Size(max = 255) String password) {}
 
     public record UpdateMeRequest(
             @Size(min = 1, max = 50, message = "Display name must have between 1 and 50 characters")

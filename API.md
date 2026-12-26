@@ -101,8 +101,13 @@ Mismo cuerpo que el registro. `200`:
 ```json
 { "token": "<ID token de Google>" }
 ```
-`200` con la misma respuesta que el login. Si el email no existía, se crea la cuenta ya verificada y sin contraseña
-ni nombre visible. Token inválido: `403`.
+`200` con la misma respuesta que el login. Una cuenta vinculada se reconoce por el identificador de Google aunque cambie su correo en Google. Para un correo nuevo se admite el alta directa si Google acredita la titularidad, como Gmail o Google Workspace.
+
+- `403 GOOGLE_LINK_REQUIRED` si ya existe una cuenta con contraseña, una cuenta pendiente de verificar o una vinculación distinta. Confirma el correo si está pendiente, entra con contraseña y conecta Google desde Perfil.
+- `403 GOOGLE_EMAIL_CONFIRMATION_REQUIRED` si el correo es nuevo y Google no acredita su titularidad. Crea y verifica la cuenta por correo antes de vincular Google.
+- `409 GOOGLE_RECOVERY_REQUIRED` si la cuenta antigua de Google no tiene contraseña ni vinculación. Se envía un código al correo existente. Repite la petición con `recoveryCode` y la credencial de la misma identidad Google. El código caduca en 15 minutos y solo se usa una vez.
+- `403 GOOGLE_RECOVERY_INVALID` si el código no corresponde a esa identidad, ha caducado o ya se usó. `403 GOOGLE_RECOVERY_UNAVAILABLE` si falla el envío del correo.
+- `403 Invalid Google token` si la credencial es inválida o el correo de Google está sin verificar.
 
 ### `POST /api/auth/refresh`
 ```json
@@ -124,7 +129,7 @@ Comprobar sesión. Con token válido: `200` con el email como texto. Sin él: `4
 
 ### `GET /api/me` → 200
 ```json
-{ "id": 1, "email": "usuario@example.com", "displayName": null, "postalCode": null, "emailVerified": true }
+{ "id": 1, "email": "usuario@example.com", "displayName": null, "postalCode": null, "emailVerified": true, "googleLinked": false }
 ```
 
 ### `PATCH /api/me`
@@ -138,6 +143,14 @@ Campos opcionales; los omitidos o `null` no se modifican (no se puede borrar un 
 - Errores 400: `Postal code must have 5 digits`, `Invalid postal code` (provincia fuera de 01–52),
   `This store does not deliver to that postal code`. `503` si Mercadona no responde.
 - Devuelve el perfil actualizado (misma forma que `GET`).
+
+### `POST /api/me/google` → 200
+
+```json
+{ "token": "<ID token de Google>", "password": "<contraseña actual de MercaCount>" }
+```
+
+Requiere sesión y confirma la contraseña de la cuenta actual. El correo verificado de la credencial de Google debe coincidir con el de esa cuenta. Devuelve el perfil actualizado con `googleLinked: true`. Responde `403` si no coincide el correo, falla la contraseña, la credencial es inválida o la identidad ya está vinculada a otra cuenta.
 
 ### `POST /api/me/device-token` → 204
 ```json

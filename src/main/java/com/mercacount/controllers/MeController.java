@@ -1,10 +1,12 @@
 package com.mercacount.controllers;
 
 import com.mercacount.dto.MeDtos.DeviceTokenRequest;
+import com.mercacount.dto.MeDtos.GoogleLinkRequest;
 import com.mercacount.dto.MeDtos.MeResponse;
 import com.mercacount.dto.MeDtos.UpdateMeRequest;
 import com.mercacount.services.CurrentUserService;
 import com.mercacount.services.AccountDeletionService;
+import com.mercacount.services.GoogleAccounts;
 import com.mercacount.services.McpProfileService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +22,7 @@ public class MeController {
 
     private final CurrentUserService currentUser;
     private final AccountDeletionService accountDeletion;
+    private final GoogleAccounts googleAccounts;
 
     @GetMapping
     public MeResponse me(Principal principal) {
@@ -40,6 +43,11 @@ public class MeController {
     public MeResponse update(Principal principal, @RequestBody @Valid UpdateMeRequest body) {
         var user = currentUser.get(principal);
         return MeResponse.from(currentUser.updateProfile(user, body.displayName(), body.postalCode()));
+    }
+
+    @PostMapping("/google")
+    public MeResponse linkGoogle(Principal principal, @RequestBody @Valid GoogleLinkRequest body) {
+        return MeResponse.from(googleAccounts.link(currentUser.get(principal).getId(), body.token(), body.password()));
     }
 
     @PostMapping("/device-token")
