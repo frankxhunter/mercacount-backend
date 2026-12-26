@@ -11,6 +11,7 @@ export const approvalTool = 'mercadona_solicitar_aprobacion';
 const permissions = new Map([
   ['mercacount_listas', lists],
   ['mercacount_articulos', lists],
+  ['mercacount_comparar_precios', lists],
   ['mercacount_buscar_productos', lists],
   ['mercacount_preparar_cambios', listWrite],
   ['mercacount_estado_cambios', listWrite],

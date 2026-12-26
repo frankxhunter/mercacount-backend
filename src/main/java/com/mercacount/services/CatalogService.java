@@ -83,7 +83,7 @@ public class CatalogService {
         return product;
     }
 
-    private Warehouse warehouseFor(User user, String store) {
+    Warehouse warehouseFor(User user, String store) {
         if (DEFAULT_STORE.equals(store) && user.getPostalCode() == null) {
             throw new BadRequestException("Set your postal code first");
         }

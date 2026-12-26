@@ -38,6 +38,10 @@ export function createServer({ source, shop, previews }, { oauthScopes, advertis
   tool('mercacount_articulos', 'Lee activos y opcionalmente programados. Se reactivan los recurrentes vencidos. Usa itemId para editar y productId para añadir. externalId es de la tienda.',
     { ...listInput, includeScheduled: z.boolean().optional() },
     async ({ listId, includeScheduled }) => ({ listId, items: await source.items(listId, includeScheduled ?? false) }));
+  tool('mercacount_comparar_precios',
+    'Compara Mercadona, Lidl y la combinación más barata. standard admite marcas blancas, exact exige el mismo nombre y cheapest prioriza el menor coste equivalente. Importes en céntimos solo para las líneas comparadas. Indica cobertura, pendientes y sucursal de referencia. Para crear una lista optimizada o sustituir productos, muestra reviewUrl para que el usuario revise y confirme en la app. Esta consulta solo lee.',
+    { ...listInput, policy: z.enum(['standard', 'exact', 'cheapest']).default('standard') },
+    ({ listId, policy }) => source.comparison(listId, policy));
   const query = z.string().trim().min(1).max(100);
   tool('mercacount_buscar_productos',
     'Usa store según defaultStore de la lista. Ambas cadenas usan el código postal. En Lidl indica la tienda de referencia de lidlStore cuando se devuelva. Los resultados con related=true son alternativas. Confirma antes de sustituir un producto. Reutiliza consultas repetidas. Pregunta por formatos ambiguos y restricciones. Nunca deduzcas el contenido del precio.',

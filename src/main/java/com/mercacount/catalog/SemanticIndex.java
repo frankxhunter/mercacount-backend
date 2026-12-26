@@ -57,6 +57,20 @@ public class SemanticIndex {
         }
     }
 
+    /** Both names come from the catalog. No network request per list item. */
+    public ToDoubleFunction<String> neighbors(String name) {
+        var index = vectors;
+        float[] source = index.get(name);
+        if (source == null) return ignored -> 0;
+        return candidate -> {
+            float[] target = index.get(candidate);
+            if (target == null) return 0;
+            double dot = 0;
+            for (int i = 0; i < source.length; i++) dot += source[i] * target[i];
+            return dot;
+        };
+    }
+
     public ToDoubleFunction<String> scorer(String query) {
         var index = vectors;
         if (!index.isEmpty() && query.length() >= 4 && query.length() <= 150) {

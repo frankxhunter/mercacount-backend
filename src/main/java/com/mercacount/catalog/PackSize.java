@@ -1,0 +1,58 @@
+package com.mercacount.catalog;
+
+import com.mercacount.dto.CatalogDtos.ProductResponse;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.regex.Pattern;
+
+/** Quantities in kg, litres or individual pieces. Never infer weight from price alone. */
+public record PackSize(BigDecimal amount, String unit) {
+    private static final Pattern SIZE = Pattern.compile(
+            "(?<![\\d.,])(?:(\\d+)\\s*[x×]\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(kg|g|ml|cl|l|ud[s]?|unidades|stk)\\b");
+
+    public static PackSize parse(ProductResponse product) {
+        String label = TextNormalizer.normalize(product.packaging());
+        var m = SIZE.matcher(label);
+        if (!m.find() || label.matches(".*(aprox|granel|variable|[0-9]\\s*[-–/]\\s*[0-9]).*")) return null;
+        BigDecimal value = new BigDecimal(m.group(2).replace(',', '.'));
+        String unit = switch (m.group(3)) {
+            case "kg", "g" -> "kg";
+            case "l", "cl", "ml" -> "l";
+            default -> "ud";
+        };
+        value = value.movePointLeft(switch (m.group(3)) {
+            case "g", "ml" -> 3;
+            case "cl" -> 2;
+            default -> 0;
+        });
+        String count = m.group(1);
+        if (value.signum() <= 0 || m.find()) return null;
+        BigDecimal total = count == null ? value : value.multiply(new BigDecimal(count));
+        if (total.signum() <= 0) return null;
+        // Some Mercadona packs already report the combined size (e.g. Pack-6 6 x 6 l).
+        if (product.referencePriceCents() != null && product.referencePriceCents() > 0
+                && unit.equalsIgnoreCase(product.referenceFormat())) {
+            if (!consistent(product, total)) {
+                if (count == null || !consistent(product, value)) return null;
+                total = value;
+            }
+        } else if (count != null && "mercadona".equals(product.store()) && !total.equals(value)) {
+            return null;
+        }
+        return new PackSize(total.stripTrailingZeros(), unit);
+    }
+
+    private static boolean consistent(ProductResponse p, BigDecimal amount) {
+        double expected = amount.doubleValue() * p.referencePriceCents();
+        return Math.abs(expected - p.unitPriceCents()) <= 1 + amount.doubleValue() * 0.5;
+    }
+
+    public int pricePerUnit(int cents) {
+        return BigDecimal.valueOf(cents).divide(amount, 0, RoundingMode.HALF_UP).intValueExact();
+    }
+
+    public int packsFor(PackSize source, int quantity) {
+        return source.amount.multiply(BigDecimal.valueOf(quantity)).divide(amount, 0, RoundingMode.CEILING).intValueExact();
+    }
+}

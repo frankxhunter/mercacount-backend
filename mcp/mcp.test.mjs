@@ -40,6 +40,11 @@ function fixture() {
       assert.equal(headers.Authorization, 'Bearer mc');
       assert.equal(method, 'GET');
       if (url === lists) return Response.json([{ id: 9, name: 'Casa', createdBy: 12 }]);
+      if (url === lists + '/9/comparison?policy=standard') return Response.json({
+        name: 'Casa', lidlStore: 'Cuenca', compared: 0, originalCents: 0, mercadonaCents: 0, lidlCents: 0, optimizedCents: 0,
+        lines: [{ itemId: 1, original: { product: { id: 1, name: 'Pan', store: 'mercadona' }, quantity: 1, totalCents: 99,
+          size: null, perUnitCents: 0 }, match: { selected: null, status: 'missing' } }],
+      });
       assert.equal(url, lists + '/9/items');
       return Response.json(data.items);
     }
@@ -94,7 +99,7 @@ test('el servidor stdio arranca desde otro directorio y anuncia las seis herrami
   const responses = readFileSync(output, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.equal(responses.find(r => r.id === 1).result.serverInfo.name, 'mercacount');
   const { tools } = responses.find(r => r.id === 2).result;
-  assert.equal(tools.length, 6);
+  assert.equal(tools.length, 7);
   assert.deepEqual(tools.filter(tool => !tool.annotations.readOnlyHint).map(tool => tool.name),
     ['mercadona_confirmar_exportacion']);
 });
@@ -110,6 +115,10 @@ test('sesión MCP completa con lista compartida, variantes, confirmación y lect
   assert.deepEqual((await call('mercacount_listas')).structuredContent.lists, [{ id: 9, name: 'Casa' }]);
   const { items } = (await call('mercacount_articulos', { listId: 9 })).structuredContent;
   assert.equal(items.length, 3);
+  const report = (await call('mercacount_comparar_precios', { listId: 9 })).structuredContent;
+  assert.equal(report.pending, 1);
+  assert.equal(report.lines[0].cheapestStore, null);
+  assert.equal(report.reviewUrl, 'https://www.mercacount.app/lists/9/comparison?policy=standard');
   assert.equal(items[0].participantIds, undefined);
   assert.equal((await call('mercadona_carrito')).structuredContent.lines.length, 2);
   const preview = await call('mercadona_preparar_exportacion', { listId: 9 });

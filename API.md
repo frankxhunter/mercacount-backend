@@ -195,6 +195,25 @@ Todos los miembros ven el email de los demás. Usa `displayName ?? email` para m
 | `DELETE /api/lists/{id}/members/{userId}` | `204`. Solo el creador (`403` `Only the creator can remove members`). `400` `Use leave to abandon the list` si es uno mismo; `404` `Member not found` |
 | `POST /api/lists/{id}/leave` | `204`. Si el creador sale, la lista pasa al miembro más antiguo; si sale el último miembro, la lista se borra |
 
+### Comparar productos de una lista
+
+Todas las operaciones de `/api/lists/{id}/comparison` requieren sesión y membresía (404 si falta). Se utiliza el código postal del perfil. Si un catálogo está preparándose se devuelve 503. Se comparan artículos activos, sin activar los programados ni cambiar la selección de tiendas de la lista.
+
+| Método y sufijo | Cuerpo o parámetros | Resultado |
+| --- | --- | --- |
+| `GET` sin sufijo | `?policy=standard` opcional | Comparativa con preferencias personales |
+| `POST /preview` | `{"policy":"standard","choices":{"42":81}}` | Comparativa con la alternativa 81 para la línea 42, sin guardar |
+| `PUT /preference` | `{"itemId":42,"sourceId":12,"targetId":81}` | 204. Guarda la elección privada por producto y sucursal de destino. Cero excluye y null olvida |
+| `POST /apply` | `{"options":{"policy":"standard","choices":{}},"revision":"<uuid>","action":"replace","selected":[42]}` | `{"listId":1,"count":1}` con la lista resultante y el número de líneas incluidas |
+
+`standard` da prioridad al mismo nombre y admite marcas blancas y pares revisados. `exact` exige el mismo nombre normalizado para la selección automática. `cheapest` minimiza el precio de los envases completos entre equivalentes fiables. Las elecciones explícitas de `choices` prevalecen para esa comparación y el valor 0 descarta la línea. Las preferencias personales prevalecen sobre los pares revisados salvo en el modo exacto, que solo respeta las exclusiones guardadas.
+
+El informe contiene `revision`, `name`, `memberCount`, `lidlStore`, `compared`, `lines` y cuatro totales en céntimos sobre el mismo subconjunto de líneas, sin envío. `originalCents` usa los productos de partida, `mercadonaCents` y `lidlCents` una sola tienda y `optimizedCents` la opción más barata de cada pareja. Un empate conserva el original. Si `compared` vale cero, los importes carecen de valor estimativo.
+
+Cada línea tiene `itemId`, `remembered`, `original` y `match` con `status`, `selected` y hasta cuatro `alternatives`. Cada oferta contiene `product`, `size` (cantidad `amount` en `unit` kg, l o ud, o null), `quantity` en envases, `totalCents` y `perUnitCents`. Solo se suman `same`, `equivalent` y `confirmed`. En `review`, `excluded`, `missing`, `unknownSize` o `unavailable` falta una elección válida. La búsqueda manual usa `GET /api/catalog/search` restringida a la tienda opuesta. Las restricciones explícitas y las unidades incompatibles impiden la elección.
+
+Para confirmar se repiten las opciones y la revisión mostradas. `replace` requiere los identificadores seleccionados, conserva las recurrencias y amplía la lista a `both` cuando procede. Con `selected: []`, las acciones `mercadona`, `lidl` y `optimized` crean una lista con los mismos miembros. Una copia de una sola tienda omite lo que no se puede trasladar. La optimizada conserva los originales pendientes. Ninguna copia incluye artículos sin precio vigente en la zona. Un cambio en la revisión o una alternativa incompatible produce 400 y cancela la operación completa.
+
 ## 7. Invitaciones
 
 `InvitationResponse`:

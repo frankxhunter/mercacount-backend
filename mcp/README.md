@@ -63,6 +63,7 @@ Prueba a pedir «Enséñame mis listas de MercaCount y prepara la de Casa en Mer
 | --- | --- |
 | `mercacount_listas` | Devuelve identificadores y nombres. |
 | `mercacount_articulos` | Con `listId`, extrae artículos activos. Con `includeScheduled: true`, incluye programados. El backend reactiva los recurrentes vencidos al leer. |
+| `mercacount_comparar_precios` | Con `listId` y `policy` opcional (standard, exact o cheapest), compara las dos tiendas y la compra combinada. Indica los pendientes y abre `reviewUrl` para confirmar cambios en la app. |
 | `mercacount_buscar_productos` | Busca por `q` en la zona del perfil. Página desde cero, de 1 a 20 resultados. Usa `productId` para la lista y reserva `externalId` para la tienda. |
 | `mercadona_carrito` | Muestra las referencias y cantidades actuales. |
 | `mercadona_preparar_exportacion` | Con `listId`, devuelve cambios, omisiones, cantidades cubiertas y `previewId`. |

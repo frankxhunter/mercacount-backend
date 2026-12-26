@@ -461,7 +461,10 @@ test('descubrimiento, validación de introspección, permisos mínimos y desacti
   const discoveryResponse = await f.call('/mcp', a, 'POST', { jsonrpc: '2.0', id: 1, method: 'tools/list' },
     { Accept: 'application/json, text/event-stream' });
   const tools = (await discoveryResponse.json()).result.tools;
-  assert.equal(tools.length, 5);
+  assert.equal(tools.length, 6);
+  const comparison = tools.find(tool => tool.name === 'mercacount_comparar_precios');
+  assert.equal(comparison.annotations.readOnlyHint, true);
+  assert.deepEqual(comparison._meta.securitySchemes, [{ type: 'oauth2', scopes: ['lists:read'] }]);
   assert.ok(!tools.some(tool => tool.name === 'mercadona_confirmar_exportacion'));
   assert.deepEqual(tools.find(tool => tool.name === 'mercadona_preparar_exportacion')._meta.securitySchemes,
     [{ type: 'oauth2', scopes: ['lists:read', 'cart:read'] }]);

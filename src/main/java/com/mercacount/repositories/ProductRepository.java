@@ -1,6 +1,7 @@
 package com.mercacount.repositories;
 
 import com.mercacount.dto.CatalogDtos.SearchResult;
+import com.mercacount.dto.CatalogDtos.ProductResponse;
 import com.mercacount.models.Product;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -17,6 +18,26 @@ import java.util.Optional;
 public interface ProductRepository extends JpaRepository<Product, Long> {
 
     List<Product> findByWarehouseIdAndExternalIdIn(Long warehouseId, Collection<String> externalIds);
+
+    String ELIGIBLE = """
+            WHERE p.warehouse_id IN (:warehouseId)
+              AND p.active = TRUE
+              AND (w.store <> 'lidl' OR (p.unit_price_cents > 0 AND (p.image_url LIKE 'https://mam.cdn.schwarz/m/%' OR p.image_url LIKE 'https://www.lidl.es/assets/gcp%')))
+              AND (p.valid_until IS NULL OR p.valid_until > CURRENT_TIMESTAMP)
+            """;
+
+    // A comparison does not need purchase history. Only fetch the source rows and destination catalogs.
+    @Query(value = """
+            SELECT p.id, p.external_id, p.name, p.packaging, p.category, p.unit_price_cents,
+                   p.reference_price_cents, p.reference_format, p.image_url, w.store
+            FROM products p JOIN warehouses w ON w.id = p.warehouse_id
+            """ + ELIGIBLE + """
+              AND p.unit_price_cents > 0
+              AND (p.warehouse_id IN (:targets) OR p.id IN (:sources))
+            """, nativeQuery = true)
+    List<ProductResponse> comparisonProducts(@Param("warehouseId") Collection<Long> warehouseIds,
+                                            @Param("targets") Collection<Long> targets,
+                                            @Param("sources") Collection<Long> sources);
 
     String AVAILABLE = """
             SELECT p.id, p.external_id, p.name, p.packaging, p.category,
@@ -40,11 +61,7 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
                 ) events
                 GROUP BY events.product_id
             ) history ON history.product_id = p.id
-            WHERE p.warehouse_id IN (:warehouseId)
-              AND p.active = TRUE
-              AND (w.store <> 'lidl' OR (p.unit_price_cents > 0 AND (p.image_url LIKE 'https://mam.cdn.schwarz/m/%' OR p.image_url LIKE 'https://www.lidl.es/assets/gcp%')))
-              AND (p.valid_until IS NULL OR p.valid_until > CURRENT_TIMESTAMP)
-            """;
+            """ + ELIGIBLE;
 
     @Query(value = AVAILABLE, nativeQuery = true)
     List<SearchResult> candidates(@Param("warehouseId") Collection<Long> warehouseId, @Param("userId") long userId);

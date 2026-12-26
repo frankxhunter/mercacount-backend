@@ -4,6 +4,10 @@ Backend de **MercaCount**, una app para gestionar la compra del hogar entre vari
 
 Para conectar Codex desde **Perfil → Integraciones → MCP**, configura el [Worker y el backend](mcp/worker/README.md). También está disponible el [servidor MCP local](mcp/README.md).
 
+## Comparación entre tiendas
+
+La comparación se calcula bajo demanda en el servidor con el catálogo de la zona y el índice semántico local si está disponible. [API.md](API.md) describe la selección de alternativas, las preferencias privadas y la confirmación. La instalación requiere la migración V14. Para verificarla con PostgreSQL usa `mvn -Dtest=PriceMatcherTest,ComparisonServiceTest test` configurando una base de pruebas.
+
 ## Stack
 
 - Java 21

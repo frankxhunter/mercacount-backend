@@ -4,6 +4,8 @@ Un Worker sirve las [herramientas del MCP](../README.md#verificar-y-conectar-con
 
 El descubrimiento de herramientas incluye los permisos OAuth en `_meta.securitySchemes` cuando OAuth está activo. La confirmación del carrito se anuncia solo si la escritura está activa y la cuenta dispone de un perfil web. El Worker comprueba los permisos también en las llamadas directas.
 
+La herramienta de consulta `mercacount_comparar_precios` usa `lists:read`. Devuelve totales parciales en céntimos y un enlace de revisión a la aplicación. La copia y las sustituciones se confirman allí con la sesión web del miembro.
+
 ## Preparar el Worker
 
 Desde `mercacount-backend/mcp`, con Node.js 24 LTS, ejecuta:

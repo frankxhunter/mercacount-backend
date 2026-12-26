@@ -146,6 +146,24 @@ export function mercacount(env, fetchFn = fetch, store) {
   return {
     origin,
     lists: async () => listsSchema.parse(await get('/lists')),
+    async comparison(listId, policy) {
+      const offer = z.object({
+        product: z.object({ id: positiveInt, store: text, name: text, packaging: text.nullish() }),
+        quantity: positiveInt, totalCents: z.int().nonnegative(), perUnitCents: z.int().nonnegative(),
+        size: z.object({ amount: z.number(), unit: text }).nullable(),
+      });
+      const report = z.object({
+        name: text, lidlStore: text, compared: z.int().nonnegative(), originalCents: z.int().nonnegative(),
+        mercadonaCents: z.int().nonnegative(), lidlCents: z.int().nonnegative(), optimizedCents: z.int().nonnegative(),
+        lines: z.array(z.object({ itemId: positiveInt, original: offer, match: z.object({ status: text, selected: offer.nullable() }) })),
+      }).parse(await get('/lists/' + positiveInt.parse(listId) + '/comparison?' + new URLSearchParams({ policy })));
+      return { ...report, listId, policy, pending: report.lines.length - report.compared,
+        reviewUrl: 'https://www.mercacount.app/lists/' + listId + '/comparison?' + new URLSearchParams({ policy }),
+        lines: report.lines.map(({ itemId, original, match: { selected, status } }) => ({
+          itemId, original, selected, status,
+          cheapestStore: !selected ? null : (selected.totalCents < original.totalCents ? selected : original).product.store,
+        })) };
+    },
     async search(q, page, size, store = 'mercadona') {
       try {
         const data = await get('/catalog/search?' + new URLSearchParams({ q, page, size, store }));
