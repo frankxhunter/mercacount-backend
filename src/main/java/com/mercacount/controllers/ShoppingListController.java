@@ -31,7 +31,7 @@ public class ShoppingListController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ListResponse create(Principal principal, @RequestBody @Valid CreateListRequest body) {
-        return toResponse(service.create(currentUser.get(principal), body.name(), body.defaultStore(), body.emoji()));
+        return toResponse(service.create(currentUser.get(principal), body.name(), body.defaultStore(), body.emoji(), body.zone()));
     }
 
     @PostMapping("/emoji-suggestion")
@@ -46,8 +46,8 @@ public class ShoppingListController {
 
     @PatchMapping("/{id}")
     public ListResponse update(Principal principal, @PathVariable Long id, @RequestBody @Valid UpdateListRequest body) {
-        ShoppingList list = service.update(id, currentUser.get(principal), body.name(), body.defaultStore(), body.emoji());
-        if (body.emoji() != null) {
+        ShoppingList list = service.update(id, currentUser.get(principal), body.name(), body.defaultStore(), body.emoji(), body.zone());
+        if (body.emoji() != null || body.zone() != null || body.defaultStore() != null) {
             events.appearanceChanged(id);
         }
         return toResponse(list);

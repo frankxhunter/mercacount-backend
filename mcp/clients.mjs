@@ -164,9 +164,9 @@ export function mercacount(env, fetchFn = fetch, store) {
           cheapestStore: !selected ? null : (selected.totalCents < original.totalCents ? selected : original).product.store,
         })) };
     },
-    async search(q, page, size, store = 'mercadona') {
+    async search(q, page, size, store = 'mercadona', listId) {
       try {
-        const data = await get('/catalog/search?' + new URLSearchParams({ q, page, size, store }));
+        const data = await get('/catalog/search?' + new URLSearchParams({ q, page, size, store, ...(listId ? { listId } : {}) }));
         const items = z.array(z.object({
           id: positiveInt, store: text.optional(), name: text, packaging: text.nullish(), unitPriceCents: z.int().nonnegative(),
           referencePriceCents: z.int().nullish(), referenceFormat: text.nullish(), related: z.boolean().optional(),
@@ -175,7 +175,7 @@ export function mercacount(env, fetchFn = fetch, store) {
           ...(data.lidlStore ? { lidlStore: text.parse(data.lidlStore) } : {}),
           items: items.map(({ id, ...product }) => ({ productId: id, ...product })) };
       } catch (error) {
-        if (error.status === 400) throw new UserError('Configura el código postal en tu perfil de MercaCount.');
+        if (error.status === 400) throw new UserError(listId ? 'Revisa la zona de compra de la lista o del perfil.' : 'Configura el código postal en tu perfil de MercaCount.');
         if (error.status === 503) throw new UserError('Catálogo en sincronización. Vuelve a buscar en unos minutos.');
         throw error;
       }

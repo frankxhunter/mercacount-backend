@@ -27,6 +27,12 @@ public class User {
     @Column(length = 5)
     private String postalCode;
     @JsonIgnore
+    @Column(length = 6)
+    private String lidlStoreCode;
+    @JsonIgnore
+    @Column(length = 21)
+    private String mercadonaStoreCode;
+    @JsonIgnore
     @Column(length = 512)
     private String deviceToken;
 }

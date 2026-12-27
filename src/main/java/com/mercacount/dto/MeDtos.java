@@ -9,9 +9,9 @@ public final class MeDtos {
     private MeDtos() {
     }
 
-    public record MeResponse(Long id, String email, String displayName, String postalCode, boolean emailVerified, boolean googleLinked) {
+    public record MeResponse(Long id, String email, String displayName, String postalCode, boolean emailVerified, boolean googleLinked, String lidlStoreCode, String mercadonaStoreCode) {
         public static MeResponse from(User u) {
-            return new MeResponse(u.getId(), u.getEmail(), u.getDisplayName(), u.getPostalCode(), u.isEmailVerified(), u.getGoogleSubject() != null);
+            return new MeResponse(u.getId(), u.getEmail(), u.getDisplayName(), u.getPostalCode(), u.isEmailVerified(), u.getGoogleSubject() != null, u.getLidlStoreCode(), u.getMercadonaStoreCode());
         }
     }
 
@@ -22,7 +22,9 @@ public final class MeDtos {
             @Size(min = 1, max = 50, message = "Display name must have between 1 and 50 characters")
             String displayName,
             @Pattern(regexp = "^\\d{5}$", message = "Postal code must have 5 digits")
-            String postalCode) {
+            String postalCode,
+            @Pattern(regexp = "(?:ES[0-9]{4})?") String lidlStoreCode,
+            @Pattern(regexp = "(?:[nwr][0-9]{1,20})?") String mercadonaStoreCode) {
     }
 
     public record DeviceTokenRequest(

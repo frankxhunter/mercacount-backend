@@ -1,5 +1,8 @@
 package com.mercacount.services;
 
+import com.mercacount.models.ShoppingZone;
+
+import com.mercacount.catalog.LidlStores;
 import com.mercacount.catalog.CatalogProvider;
 import com.mercacount.exceptions.BadRequestException;
 import com.mercacount.models.PostalCodeWarehouse;
@@ -39,14 +42,7 @@ public class WarehouseService {
     public Warehouse forPostalCode(String store, String postalCode) {
         if ("lidl".equals(store)) {
             String code = providers.get(store).resolveWarehouse(postalCode).orElseThrow();
-            Warehouse warehouse = findOrCreate(store, code);
-            if (warehouse.getLastSyncStatus() == null
-                    || (Warehouse.STATUS_RUNNING.equals(warehouse.getLastSyncStatus()) && !sync.isRunning(warehouse.getId()))
-                    || (Warehouse.STATUS_FAILED.equals(warehouse.getLastSyncStatus())
-                    && warehouse.getLastSyncFinishedAt().isBefore(Instant.now().minusSeconds(60)))) {
-                sync.requestSync(warehouse.getId());
-            }
-            return warehouse;
+            return lidlWarehouse(code);
         }
         validate(postalCode);
         CatalogProvider provider = providers.get(store);
@@ -59,6 +55,23 @@ public class WarehouseService {
 
         // Primera vez que alguien usa este almacén: descarga perezosa del catálogo
         if (warehouse.getLastSyncStatus() == null) {
+            sync.requestSync(warehouse.getId());
+        }
+        return warehouse;
+    }
+
+    Warehouse lidlFor(ShoppingZone zone) {
+        String code = zone.lidlStoreCode();
+        if (code == null) return forPostalCode("lidl", zone.postalCode());
+        return lidlWarehouse(LidlStores.warehouseCode(code));
+    }
+
+    private Warehouse lidlWarehouse(String code) {
+        Warehouse warehouse = findOrCreate("lidl", code);
+        if (warehouse.getLastSyncStatus() == null
+                || (Warehouse.STATUS_RUNNING.equals(warehouse.getLastSyncStatus()) && !sync.isRunning(warehouse.getId()))
+                || (Warehouse.STATUS_FAILED.equals(warehouse.getLastSyncStatus())
+                && warehouse.getLastSyncFinishedAt().isBefore(Instant.now().minusSeconds(60)))) {
             sync.requestSync(warehouse.getId());
         }
         return warehouse;

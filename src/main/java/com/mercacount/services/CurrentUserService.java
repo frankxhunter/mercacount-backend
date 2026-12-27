@@ -1,5 +1,9 @@
 package com.mercacount.services;
 
+import com.mercacount.models.ShoppingZone;
+import com.mercacount.catalog.BranchDirectory;
+import com.mercacount.catalog.LidlStores;
+import com.mercacount.exceptions.BadRequestException;
 import com.mercacount.configuration.UserDetailsServiceImpl.AccountDetails;
 import com.mercacount.exceptions.ResourceNotFoundException;
 import com.mercacount.models.User;
@@ -14,7 +18,9 @@ import java.security.Principal;
 @RequiredArgsConstructor
 public class CurrentUserService {
 
+    private final BranchDirectory branches;
     private final UserRepository users;
+    private final LidlStores lidlStores;
     private final WarehouseService warehouseService;
 
     public User get(Principal principal) {
@@ -26,7 +32,14 @@ public class CurrentUserService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
     }
 
-    public User updateProfile(User user, String displayName, String postalCode) {
+    public User updateProfile(User user, String displayName, String postalCode, String lidlStoreCode, String mercadonaStoreCode) {
+        if (mercadonaStoreCode != null && !mercadonaStoreCode.isEmpty()) {
+            warehouseService.forPostalCode(CatalogService.DEFAULT_STORE, branches.mercadonaPostal(mercadonaStoreCode));
+        }
+        if (lidlStoreCode != null && !lidlStoreCode.isEmpty()
+                && lidlStores.directory().stream().noneMatch(s -> s.code().equals(lidlStoreCode))) {
+            throw new BadRequestException("Unknown Lidl store");
+        }
         if (displayName != null) {
             user.setDisplayName(displayName.trim());
         }
@@ -34,6 +47,13 @@ public class CurrentUserService {
             // Valida que la tienda reparta ahí y lanza la descarga del catálogo del almacén si es la primera vez
             warehouseService.forPostalCode(CatalogService.DEFAULT_STORE, postalCode);
             user.setPostalCode(postalCode);
+        }
+        if (lidlStoreCode != null) {
+            user.setLidlStoreCode(lidlStoreCode.isEmpty() ? null : lidlStoreCode);
+            warehouseService.lidlFor(ShoppingZone.profile(user));
+        }
+        if (mercadonaStoreCode != null) {
+            user.setMercadonaStoreCode(mercadonaStoreCode.isEmpty() ? null : mercadonaStoreCode);
         }
         return users.save(user);
     }

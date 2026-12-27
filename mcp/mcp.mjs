@@ -44,13 +44,13 @@ export function createServer({ source, shop, previews }, { oauthScopes, advertis
     ({ listId, policy }) => source.comparison(listId, policy));
   const query = z.string().trim().min(1).max(100);
   tool('mercacount_buscar_productos',
-    'Usa store según defaultStore de la lista. Ambas cadenas usan el código postal. En Lidl indica la tienda de referencia de lidlStore cuando se devuelva. Los resultados con related=true son alternativas. Confirma antes de sustituir un producto. Reutiliza consultas repetidas. Pregunta por formatos ambiguos y restricciones. Nunca deduzcas el contenido del precio.',
-    { store: z.enum(['mercadona', 'lidl', 'both']).default('mercadona'), q: z.union([query, z.array(query).min(1).max(5)]).describe('Producto o grupo de hasta cinco consultas'), page: z.int().min(0).max(1000).default(0), size: z.int().min(1).max(20).default(10) },
-    async ({ q, page, size, store }) => {
-      if (typeof q === 'string') return source.search(q, page, size, store);
+    'Usa store según defaultStore de la lista. Incluye listId para usar la zona de esa lista. Sin listId se usa el perfil. En Lidl indica la tienda de referencia de lidlStore cuando se devuelva. Los resultados con related=true son alternativas. Confirma antes de sustituir un producto. Reutiliza consultas repetidas. Pregunta por formatos ambiguos y restricciones. Nunca deduzcas el contenido del precio.',
+    { listId: listInput.listId.optional(), store: z.enum(['mercadona', 'lidl', 'both']).default('mercadona'), q: z.union([query, z.array(query).min(1).max(5)]).describe('Producto o grupo de hasta cinco consultas'), page: z.int().min(0).max(1000).default(0), size: z.int().min(1).max(20).default(10) },
+    async ({ q, page, size, store, listId }) => {
+      if (typeof q === 'string') return source.search(q, page, size, store, listId);
       const results = [];
       for (const term of new Set(q.map(t => t.toLowerCase()))) {
-        results.push({ q: term, ...await source.search(term, page, size, store) });
+        results.push({ q: term, ...await source.search(term, page, size, store, listId) });
       }
       return { results };
     });

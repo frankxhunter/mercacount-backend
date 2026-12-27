@@ -1,5 +1,6 @@
 package com.mercacount.oauth;
 
+import com.mercacount.models.ShoppingZone;
 import com.mercacount.dto.ItemDtos.ItemResponse;
 import com.mercacount.models.Item;
 import com.mercacount.models.User;
@@ -81,7 +82,7 @@ public class ListPlan {
             if (!touched.add(product)) throw new ListProposals.Failure(422);
             if (target != null && (!Item.KIND_ONCE.equals(target.kind()) || !Item.STATE_ACTIVE.equals(target.state())))
                 throw new ListProposals.Failure(422);
-            var p = catalog.get(user, product);
+            var p = catalog.get(ShoppingZone.resolve(user, list), product);
             if (!list.accepts(p.getWarehouse().getStore())) throw new ListProposals.Failure(422);
             if (!p.isActive()) throw new ListProposals.Failure(409);
             int before = target == null ? 0 : target.quantity();

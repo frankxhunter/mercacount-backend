@@ -45,6 +45,7 @@ class ComparisonServiceTest {
     private final Map<String,Long> warehouses = Map.of("mercadona", -710L, "lidl", -711L);
 
     @BeforeEach void seed() {
+        when(stores.selected(null, "16002")).thenReturn(new LidlStores.Store("ES0573","Cuenca","16002"));
         when(stores.forPostalCode("16002")).thenReturn(new LidlStores.Store("ES0573","Cuenca","16002"));
         db.update("""
                 insert into users(id,email,role,postal_code) values
@@ -75,6 +76,112 @@ class ComparisonServiceTest {
 
     private String bearer(String email) {
         return "Bearer " + jwt.generateAccessToken((AccountDetails) details.loadUserByUsername(email));
+    }
+
+    @Test void travelZoneSharedOnlyByMembers() throws Exception {
+        var token = bearer(user.getEmail());
+        var other = bearer("cmp2@example.test");
+        var outsider = bearer("cmp3@example.test");
+        db.update("insert into warehouses(id,store,code,last_sync_status,last_sync_finished_at) values(-713,'mercadona','trip','OK',now())");
+        db.update("insert into postal_code_warehouses(store,postal_code,warehouse_id,resolved_at) values('mercadona','08204',-713,now())");
+        db.update("update products set warehouse_id=-713 where id=71002");
+        var branch = new LidlStores.Store("ES0243","Sabadell","08205");
+        when(stores.directory()).thenReturn(List.of(branch));
+        when(stores.selected("ES0243","08204")).thenReturn(branch);
+        db.update("insert into warehouses(id,store,code,last_sync_status,last_sync_finished_at) values(-714,'lidl','ES0243','OK',now())");
+        db.update("update products set warehouse_id=-714 where id=71001");
+        String zone = "{\"postalCode\":\"08204\",\"lidlStoreCode\":\"ES0243\"}";
+        mvc.perform(post("/api/lists").header("Authorization",token).contentType("application/json")
+                .content("{\"name\":\"Viaje\",\"zone\":" + zone + "}")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.zone.postalCode").value("08204"));
+        mvc.perform(patch("/api/lists/-710").header("Authorization",token).contentType("application/json")
+                .content("{\"zone\":{\"postalCode\":\"99999\"}}")).andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/lists/-710").header("Authorization",token).contentType("application/json")
+                .content("{\"zone\":" + zone + "}")).andExpect(status().isOk());
+        em.flush();
+        em.clear();
+        String path = "/api/catalog/search?store=both&listId=-710";
+        mvc.perform(get(path).header("Authorization",outsider)).andExpect(status().isNotFound());
+        mvc.perform(get(path).header("Authorization",other)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].id", org.hamcrest.Matchers.containsInAnyOrder(71001,71002)))
+                .andExpect(jsonPath("$.lidlStore").value("Sabadell"));
+        assertEquals(Map.of("mercadona",-713L,"lidl",-714L),service.warehouses(user,-710L));
+        mvc.perform(get("/api/catalog/products/71000?listId=-710").header("Authorization",token))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/catalog/products/71002?listId=-710").header("Authorization",token))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/catalog/search").header("Authorization",token))
+                .andExpect(jsonPath("$.items[0].id").value(71000));
+        mvc.perform(get("/api/me").header("Authorization",token)).andExpect(jsonPath("$.postalCode").value("16002"));
+        mvc.perform(patch("/api/lists/-710").header("Authorization",token).contentType("application/json")
+                .content("{\"zone\":{\"postalCode\":\"\"}}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.zone").doesNotExist());
+        assertEquals(warehouses,service.warehouses(user,-710L));
+    }
+
+    @Test void independentMercadonaChoice() throws Exception {
+        user.setPostalCode("08204");
+        user.setLidlStoreCode("ES0243");
+        db.update("insert into postal_code_warehouses(store,postal_code,warehouse_id,resolved_at) values('mercadona','08204',-710,now())");
+        db.update("insert into warehouses(id,store,code,last_sync_status,last_sync_finished_at) values(-713,'mercadona','other','OK',now())");
+        db.update("insert into postal_code_warehouses(store,postal_code,warehouse_id,resolved_at) values('mercadona','08205',-713,now())");
+        db.update("update products set warehouse_id=-713 where id=71002");
+        var token = bearer(user.getEmail());
+        mvc.perform(get("/api/catalog/branches?store=mercadona").header("Authorization",token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.automatic").value("n3181147323"))
+                .andExpect(jsonPath("$.branches[0].distanceKm").isNumber());
+        mvc.perform(patch("/api/me").header("Authorization",token).contentType("application/json")
+                .content("{\"mercadonaStoreCode\":\"n0\"}")).andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/me").header("Authorization",token).contentType("application/json")
+                .content("{\"mercadonaStoreCode\":\"n6760370750\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.postalCode").value("08204")).andExpect(jsonPath("$.lidlStoreCode").value("ES0243"));
+        em.flush();
+        em.clear();
+        mvc.perform(get("/api/catalog/search?store=mercadona").header("Authorization",token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(71002));
+        assertNull(users.findById(-711L).orElseThrow().getMercadonaStoreCode());
+        mvc.perform(patch("/api/me").header("Authorization",token).contentType("application/json")
+                .content("{\"mercadonaStoreCode\":\"\"}")).andExpect(status().isOk());
+        mvc.perform(get("/api/catalog/search?store=mercadona").header("Authorization",token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(71000));
+    }
+
+    @Test void independentLidlChoice() throws Exception {
+        var branch = new LidlStores.Store("ES0243", "Can Feu", "08205");
+        when(stores.directory()).thenReturn(List.of(branch));
+        when(stores.selected("ES0243", "08204")).thenReturn(branch);
+        when(stores.forPostalCode("08205")).thenReturn(branch);
+        when(stores.forPostalCode("08204")).thenReturn(new LidlStores.Store("ES0573","Cuenca","16002"));
+        user.setPostalCode("08205");
+        mvc.perform(get("/api/catalog/branches?store=lidl").header("Authorization",bearer(user.getEmail())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.automatic").value("ES0243"))
+                .andExpect(jsonPath("$.branches[0].name").value("Can Feu"));
+        user.setPostalCode("08204");
+        db.update("insert into warehouses(id,store,code,last_sync_status,last_sync_finished_at) values(-712,'lidl','ES0243','OK',now())");
+        db.update("insert into postal_code_warehouses(store,postal_code,warehouse_id,resolved_at) values('mercadona','08204',-710,now())");
+        db.update("update products set warehouse_id=-712 where id=71001");
+        db.update("update products set name='Arroz vaporizado Campo Largo',search_name='arroz vaporizado campo largo' where id=71001");
+        db.update("update products set name='Arroz vaporizado Hacendado',search_name='arroz vaporizado hacendado' where id=71000");
+        var token = bearer(user.getEmail());
+        mvc.perform(get("/api/catalog/lidl-stores").header("Authorization",token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].code").value("ES0243"));
+        mvc.perform(patch("/api/me").header("Authorization",token).contentType("application/json")
+                .content("{\"lidlStoreCode\":\"ES9999\"}")).andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/me").header("Authorization",token).contentType("application/json")
+                .content("{\"lidlStoreCode\":\"ES0243\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.postalCode").value("08204"));
+        em.flush();
+        em.clear();
+        mvc.perform(get("/api/catalog/search?store=lidl").header("Authorization",token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lidlStore").value("Can Feu"))
+                .andExpect(jsonPath("$.items[0].id").value(71001));
+        mvc.perform(get("/api/catalog/search").param("store","both").param("q","arroz vaporizado")
+                .header("Authorization",token)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].id", org.hamcrest.Matchers.hasItems(71000, 71001)));
+        assertNull(users.findById(-711L).orElseThrow().getLidlStoreCode());
+        mvc.perform(patch("/api/me").header("Authorization",token).contentType("application/json")
+                .content("{\"lidlStoreCode\":\"\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lidlStoreCode").doesNotExist());
     }
 
     @Test void httpContractAndMembership() throws Exception {

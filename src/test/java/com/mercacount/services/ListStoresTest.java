@@ -15,7 +15,7 @@ import static org.mockito.Mockito.*;
 class ListStoresTest {
     private final ShoppingListRepository lists = mock(ShoppingListRepository.class);
     private final ListMemberRepository members = mock(ListMemberRepository.class);
-    private final ShoppingListService service = new ShoppingListService(lists, members, mock(UserRepository.class));
+    private final ShoppingListService service = new ShoppingListService(lists, members, mock(UserRepository.class), mock(com.mercacount.catalog.BranchDirectory.class), mock(com.mercacount.catalog.LidlStores.class));
     private final ShoppingList list = new ShoppingList();
     private final User user = new User();
 
@@ -43,7 +43,7 @@ class ListStoresTest {
         service.update(2L, user, null, "lidl", null);
         var products = mock(ProductRepository.class);
         var items = mock(ItemRepository.class);
-        var itemService = new ItemService(items, products, members, service);
+        var itemService = new ItemService(items, products, mock(CatalogService.class), members, service);
         when(products.findById(3L)).thenReturn(Optional.of(new Product(new Warehouse("mercadona", "test"), "23")));
         var request = new CreateItemRequest(3L, 1, "once", null, List.of(1L));
         assertThrows(BadRequestException.class, () -> itemService.create(2L, user, request));

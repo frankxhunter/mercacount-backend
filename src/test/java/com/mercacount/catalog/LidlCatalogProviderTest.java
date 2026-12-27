@@ -36,6 +36,29 @@ class LidlCatalogProviderTest {
     }
 
     @Test
+    void sabadellUsesNearestBranchForBothPickerAndCatalogUnlessOverridden() throws Exception {
+        var canFeu = new LidlStores.Store("ES0243", "Can Feu", "08205", "Sabadell", "", 41.54223, 2.09367);
+        var passeig = new LidlStores.Store("ES2014", "Passeig Comerç", "08203", "Sabadell", "", 41.52999, 2.10902);
+        var stores = new LidlStores() {
+            @Override public java.util.List<Store> directory() {
+                return java.util.List.of(canFeu, passeig);
+            }
+        };
+        var options = new BranchDirectory(stores).list("lidl", "08204");
+        assertEquals("ES2014", options.automatic());
+        assertEquals(0.7, options.branches().getFirst().distanceKm());
+        assertEquals("ES2014", new LidlCatalogProvider(stores).resolveWarehouse("08204").orElseThrow());
+        assertEquals(canFeu, stores.selected("ES0243", "08204"));
+        // Can Feu comparte el 08205, pero Passeig Comerç está más cerca del centro postal.
+        assertEquals(canFeu, stores.forPostalCode("08205"));
+        assertEquals("ES0243", new BranchDirectory(stores).list("lidl","08205").automatic());
+        assertEquals(passeig, stores.selected("ES2014", "08205"));
+        assertEquals(canFeu, stores.selected("ES0243", "08205"));
+        assertThrows(com.mercacount.exceptions.CatalogUnavailableException.class,
+                () -> LidlStores.match(java.util.List.of(), "08204"));
+    }
+
+    @Test
     void onlyInStockWithPriceAndRealPhoto() throws Exception {
         assertNotNull(parse(WATER.replace("Available", "LowStock")));
         assertNull(parse(WATER.replace("Available", "NoStock")));

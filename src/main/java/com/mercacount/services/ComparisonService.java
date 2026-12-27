@@ -1,5 +1,6 @@
 package com.mercacount.services;
 
+import com.mercacount.models.ShoppingZone;
 import com.mercacount.catalog.*;
 import com.mercacount.catalog.PriceMatcher.*;
 import com.mercacount.dto.CatalogDtos.ProductResponse;
@@ -47,9 +48,9 @@ public class ComparisonService {
 
     // Resolve lazy catalog synchronization before opening the list transaction.
     public Map<String, Long> warehouses(User user, Long listId) {
-        lists.requireMembership(listId, user);
-        return Map.of("mercadona", catalog.warehouseFor(user, "mercadona").getId(),
-                "lidl", catalog.warehouseFor(user, "lidl").getId());
+        var zone = ShoppingZone.resolve(user, lists.requireMembership(listId, user));
+        return Map.of("mercadona", catalog.warehouseFor(zone, "mercadona").getId(),
+                "lidl", catalog.warehouseFor(zone, "lidl").getId());
     }
 
     private Context context(User user, Long id, Map<String,Long> warehouses) {
@@ -90,7 +91,7 @@ public class ComparisonService {
         long original = 0, mercadona = 0, lidl = 0, optimized = 0;
         int compared = 0;
         var lines = new ArrayList<Line>();
-        var revision = new StringBuilder().append(ctx.list.getId()).append(ctx.list.getName()).append(ctx.list.getDefaultStore())
+        var revision = new StringBuilder().append(ctx.list.getId()).append(ctx.list.getName()).append(ctx.list.getDefaultStore()).append(ctx.list.getZone())
                 .append(ctx.members.stream().map(m -> m.getUser().getId()).sorted().toList());
         for (Item item : ctx.active) {
             Long source = item.getProduct().getId();
@@ -122,8 +123,9 @@ public class ComparisonService {
             lidl += isMercadona ? target.totalCents() : current.totalCents();
             optimized += Math.min(current.totalCents(), target.totalCents());
         }
-        var branch = branches.forPostalCode(user.getPostalCode());
-        String label = branch.name() + (branch.postalCode().equals(user.getPostalCode()) ? "" : " (referencia)");
+        var zone = ShoppingZone.resolve(user, ctx.list);
+        var branch = branches.selected(zone.lidlStoreCode(), zone.postalCode());
+        String label = branch.label(zone.postalCode(), zone.lidlStoreCode());
         return new Report(UUID.nameUUIDFromBytes(revision.toString().getBytes(StandardCharsets.UTF_8)).toString(),
                 ctx.list.getName(), label, ctx.members.size(), compared, original, mercadona, lidl, optimized, lines);
     }
@@ -167,7 +169,7 @@ public class ComparisonService {
                 default -> " · Mercadona";
             };
             String name = ctx.list.getName();
-            destination = lists.create(user, name.substring(0, Math.min(name.length(), 60 - suffix.length())) + suffix, store, null);
+            destination = lists.create(user, name.substring(0, Math.min(name.length(), 60 - suffix.length())) + suffix, store, null, ctx.list.getZone());
             for (ListMember member : ctx.members) {
                 if (member.getUser().getId() != user.getId()) lists.addMember(destination, member.getUser());
             }
