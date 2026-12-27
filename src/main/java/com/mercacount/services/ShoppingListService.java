@@ -1,5 +1,8 @@
 package com.mercacount.services;
 
+import com.mercacount.catalog.BranchDirectory;
+import com.mercacount.catalog.LidlStores;
+import com.mercacount.models.ShoppingZone;
 import com.mercacount.exceptions.BadRequestException;
 import com.mercacount.exceptions.ForbiddenException;
 import com.mercacount.exceptions.ResourceNotFoundException;
@@ -27,6 +30,21 @@ public class ShoppingListService {
     private final ListMemberRepository members;
     private final UserRepository users;
 
+    private final BranchDirectory branches;
+    private final LidlStores lidl;
+
+    private ShoppingZone validateZone(ShoppingZone zone) {
+        if (zone == null) return null;
+        if ("".equals(zone.postalCode()) && zone.lidlStoreCode() == null && zone.mercadonaStoreCode() == null)
+            return null;
+        if (zone.postalCode() == null || !zone.postalCode().matches("(0[1-9]|[1-4][0-9]|5[0-2])[0-9]{3}"))
+            throw new BadRequestException("Invalid postal code");
+        if (zone.mercadonaStoreCode() != null) branches.mercadonaPostal(zone.mercadonaStoreCode());
+        if (zone.lidlStoreCode() != null && lidl.directory().stream().noneMatch(s -> s.code().equals(zone.lidlStoreCode())))
+            throw new BadRequestException("Unknown Lidl store");
+        return zone;
+    }
+
     static String validateStore(String store) {
         String value = store.trim().toLowerCase(java.util.Locale.ROOT);
         if (!List.of("mercadona", "lidl", "both").contains(value))
@@ -36,7 +54,13 @@ public class ShoppingListService {
 
     @Transactional
     public ShoppingList create(User user, String name, String defaultStore, String emoji) {
+        return create(user, name, defaultStore, emoji, null);
+    }
+
+    @Transactional
+    public ShoppingList create(User user, String name, String defaultStore, String emoji, ShoppingZone zone) {
         ShoppingList list = new ShoppingList();
+        list.setZone(validateZone(zone));
         list.setName(name.trim());
         if (defaultStore != null && !defaultStore.isBlank()) {
             list.setDefaultStore(validateStore(defaultStore));
@@ -83,7 +107,13 @@ public class ShoppingListService {
 
     @Transactional
     public ShoppingList update(Long listId, User user, String name, String defaultStore, String emoji) {
+        return update(listId, user, name, defaultStore, emoji, null);
+    }
+
+    @Transactional
+    public ShoppingList update(Long listId, User user, String name, String defaultStore, String emoji, ShoppingZone zone) {
         ShoppingList list = requireMembership(listId, user);
+        if (zone != null) list.setZone(validateZone(zone));
         if (name != null) {
             if (name.isBlank()) {
                 throw new BadRequestException("Name cannot be blank");

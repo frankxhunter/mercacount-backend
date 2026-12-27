@@ -26,6 +26,9 @@ public class ShoppingList {
     @Column(length = 32)
     private String emoji;
 
+    @Embedded
+    private ShoppingZone zone;
+
     public boolean accepts(String store) {
         return "both".equals(defaultStore) || defaultStore.equals(store);
     }

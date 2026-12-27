@@ -1,5 +1,6 @@
 package com.mercacount.dto;
 
+import com.mercacount.models.ShoppingZone;
 import com.mercacount.models.ListMember;
 import com.mercacount.models.ShoppingList;
 import jakarta.validation.constraints.NotBlank;
@@ -18,7 +19,7 @@ public final class ListDtos {
             @Size(max = 30, message = "Store must have at most 30 characters")
             String defaultStore,
             @Size(max = 32, message = "Emoji must have at most 32 characters")
-            String emoji) {
+            String emoji, ShoppingZone zone) {
     }
 
     public record EmojiSuggestionRequest(
@@ -36,14 +37,14 @@ public final class ListDtos {
             @Size(min = 1, max = 30, message = "Store must have between 1 and 30 characters")
             String defaultStore,
             @Size(max = 32, message = "Emoji must have at most 32 characters")
-            String emoji) {
+            String emoji, ShoppingZone zone) {
     }
 
     public record ListResponse(Long id, String name, String defaultStore, Long createdBy,
-                               Instant createdAt, long memberCount, String emoji) {
+                               Instant createdAt, long memberCount, String emoji, ShoppingZone zone) {
         public static ListResponse from(ShoppingList list, long memberCount) {
             return new ListResponse(list.getId(), list.getName(), list.getDefaultStore(),
-                    list.getCreatedBy().getId(), list.getCreatedAt(), memberCount, list.getEmoji());
+                    list.getCreatedBy().getId(), list.getCreatedAt(), memberCount, list.getEmoji(), list.getZone());
         }
     }
 

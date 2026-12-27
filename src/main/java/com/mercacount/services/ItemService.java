@@ -29,6 +29,7 @@ public class ItemService {
 
     private final ItemRepository items;
     private final ProductRepository products;
+    private final CatalogService catalog;
     private final ListMemberRepository members;
     private final ShoppingListService lists;
 
@@ -57,8 +58,10 @@ public class ItemService {
     @Transactional
     public ItemResponse create(Long listId, User user, CreateItemRequest request) {
         var list = lists.requireMembership(listId, user);
-        Product product = products.findById(request.productId())
-                .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
+        Product product = list.getZone() != null
+                ? catalog.get(list.getZone(), request.productId())
+                : products.findById(request.productId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
 
         if ("lidl".equals(product.getWarehouse().getStore()) && (!product.isActive()
                 || product.getUnitPriceCents() <= 0 || product.getImageUrl() == null))

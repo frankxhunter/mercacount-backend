@@ -476,16 +476,16 @@ test('programados solo bajo petición, sin alterar los artículos de exportació
 
 test('la búsqueda de ingredientes agrupa consultas y limita las páginas', async t => {
   const calls = [];
-  const source = { search: async (q, page, size) => { calls.push([q, page, size]); return { items: [] }; } };
+  const source = { search: async (q, page, size, store, listId) => { calls.push([q, page, size, store, listId]); return { items: [] }; } };
   const server = createServer({ source });
   const client = new Client({ name: 'test', version: '1' });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([client.connect(a), server.connect(b)]);
   t.after(() => client.close());
   const call = args => client.callTool({ name: 'mercacount_buscar_productos', arguments: args });
-  const response = await call({ q: ['Tomate', 'tomate ', 'Pasta'] });
+  const response = await call({ listId: 7, store: 'both', q: ['Tomate', 'tomate ', 'Pasta'] });
   assert.equal(response.structuredContent.results.length, 2);
-  assert.deepEqual(calls, [['tomate', 0, 10], ['pasta', 0, 10]]);
+  assert.deepEqual(calls, [['tomate', 0, 10, 'both', 7], ['pasta', 0, 10, 'both', 7]]);
   assert.ok((await call({ q: 'tomate', size: 21 })).isError);
   assert.equal(calls.length, 2);
 });

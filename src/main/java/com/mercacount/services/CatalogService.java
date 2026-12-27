@@ -1,5 +1,7 @@
 package com.mercacount.services;
 
+import com.mercacount.models.ShoppingZone;
+import com.mercacount.catalog.BranchDirectory;
 import com.mercacount.catalog.TextNormalizer;
 import com.mercacount.catalog.SearchPreferences;
 import com.mercacount.catalog.SemanticIndex;
@@ -25,6 +27,7 @@ public class CatalogService {
     static final int MAX_PAGE_SIZE = 50;
     static final String DEFAULT_STORE = MercadonaCatalogProvider.STORE_ID;
 
+    private final BranchDirectory branches;
     private final WarehouseService warehouseService;
     private final ProductRepository products;
     private final SemanticIndex semantics;
@@ -43,11 +46,15 @@ public class CatalogService {
     }
 
     public Page<SearchResult> search(User user, String query, int page, int size, String selection, boolean suggestions) {
+        return search(user, query, page, size, selection, suggestions, ShoppingZone.profile(user));
+    }
+
+    public Page<SearchResult> search(User user, String query, int page, int size, String selection, boolean suggestions, ShoppingZone zone) {
         String store = ShoppingListService.validateStore(selection);
         var ids = new java.util.ArrayList<Long>();
-        Warehouse branch = "mercadona".equals(store) ? null : warehouseFor(user, "lidl");
+        Warehouse branch = "mercadona".equals(store) ? null : warehouseFor(zone, "lidl");
         if (branch != null) ids.add(branch.getId());
-        if (!"lidl".equals(store)) ids.add(warehouseFor(user, DEFAULT_STORE).getId());
+        if (!"lidl".equals(store)) ids.add(warehouseFor(zone, DEFAULT_STORE).getId());
         String q = TextNormalizer.normalize(query);
         PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE));
         if (q.isEmpty()) return products.browse(ids, user.getId(), suggestions, pageable);
@@ -74,20 +81,22 @@ public class CatalogService {
     }
 
     @org.springframework.transaction.annotation.Transactional(readOnly = true)
-    public Product get(User user, Long productId) {
+    public Product get(ShoppingZone zone, Long productId) {
         Product product = products.findById(productId)
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
         Warehouse warehouse = product.getWarehouse();
-        if (!warehouse.getId().equals(warehouseFor(user, warehouse.getStore()).getId()))
+        if (!warehouse.getId().equals(warehouseFor(zone, warehouse.getStore()).getId()))
             throw new ResourceNotFoundException("Product not found");
         return product;
     }
 
-    Warehouse warehouseFor(User user, String store) {
-        if (DEFAULT_STORE.equals(store) && user.getPostalCode() == null) {
+    Warehouse warehouseFor(ShoppingZone zone, String store) {
+        String postal = DEFAULT_STORE.equals(store) && zone.mercadonaStoreCode() != null
+                ? branches.mercadonaPostal(zone.mercadonaStoreCode()) : zone.postalCode();
+        if (DEFAULT_STORE.equals(store) && postal == null) {
             throw new BadRequestException("Set your postal code first");
         }
-        Warehouse w = warehouseService.forPostalCode(store, user.getPostalCode());
+        Warehouse w = "lidl".equals(store) ? warehouseService.lidlFor(zone) : warehouseService.forPostalCode(store, postal);
         if ("lidl".equals(store) && w.getLastSyncFinishedAt() == null
                 && products.countByWarehouseIdAndActiveTrue(w.getId()) > 0) return w;
         if (w.getLastSyncFinishedAt() == null || (w.getProductCount() == 0 && Warehouse.STATUS_FAILED.equals(w.getLastSyncStatus()))) {

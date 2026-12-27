@@ -34,7 +34,7 @@ class ListPlanTest {
         product.setId(5L);
         product.setPackaging("Caja");
         product.setUnitPriceCents(120);
-        when(catalog.get(user, 5L)).thenReturn(product);
+        when(catalog.get(ShoppingZone.profile(user), 5L)).thenReturn(product);
         line.setProduct(product);
         line.setId(3L);
         line.setQuantity(2);
