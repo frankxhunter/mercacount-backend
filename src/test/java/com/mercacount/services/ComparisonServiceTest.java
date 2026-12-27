@@ -18,7 +18,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.flywaydb.core.Flyway;
 import org.springframework.jdbc.core.JdbcTemplate;
+import javax.sql.DataSource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 import jakarta.persistence.EntityManager;
@@ -37,6 +39,7 @@ class ComparisonServiceTest {
     @Autowired JwtService jwt;
     @Autowired UserDetailsService details;
     @Autowired JdbcTemplate db;
+    @Autowired DataSource dataSource;
     @Autowired EntityManager em;
     @Autowired UserRepository users;
     @MockitoBean LidlStores stores;
@@ -114,9 +117,57 @@ class ComparisonServiceTest {
                 .andExpect(jsonPath("$.items[0].id").value(71000));
         mvc.perform(get("/api/me").header("Authorization",token)).andExpect(jsonPath("$.postalCode").value("16002"));
         mvc.perform(patch("/api/lists/-710").header("Authorization",token).contentType("application/json")
-                .content("{\"zone\":{\"postalCode\":\"\"}}")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.zone").doesNotExist());
-        assertEquals(warehouses,service.warehouses(user,-710L));
+                .content("{\"zone\":{\"postalCode\":\"\"}}")).andExpect(status().isBadRequest());
+        assertEquals(Map.of("mercadona",-713L,"lidl",-714L),service.warehouses(user,-710L));
+    }
+
+    @Test void migrationBackfillsExistingListsFromCreatorProfile() throws Exception {
+        var config = Flyway.configure().dataSource(dataSource).schemas("list_zone_backfill_test").cleanDisabled(false);
+        var previous = config.target("18").load();
+        try {
+            previous.migrate();
+            try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
+                statement.execute("""
+                        insert into list_zone_backfill_test.users(id,email,role,postal_code,lidl_store_code,mercadona_store_code)
+                        values (1,'zone-a@example.test','USER','08204','ES0243','n6760370750'),
+                               (2,'zone-b@example.test','USER',null,null,null)
+                        """);
+                statement.execute("""
+                        insert into list_zone_backfill_test.shopping_lists(id,name,created_by,created_at)
+                        values (1,'Casa',1,now()), (2,'Sin postal',2,now())
+                        """);
+            }
+            config.target("19").load().migrate();
+            try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
+                try (var rows = statement.executeQuery(
+                        "select id, postal_code, lidl_store_code, mercadona_store_code from list_zone_backfill_test.shopping_lists order by id")) {
+                    assertTrue(rows.next());
+                    assertEquals("08204", rows.getString("postal_code"));
+                    assertEquals("ES0243", rows.getString("lidl_store_code"));
+                    assertEquals("n6760370750", rows.getString("mercadona_store_code"));
+                    assertTrue(rows.next());
+                    assertNull(rows.getString("postal_code"));
+                    assertFalse(rows.next());
+                }
+            }
+        } finally {
+            previous.clean();
+        }
+    }
+
+    @Test void newListsAlwaysStoreAZone() throws Exception {
+        var token = bearer(user.getEmail());
+        mvc.perform(post("/api/lists").header("Authorization",token).contentType("application/json")
+                .content("{\"name\":\"Viaje\",\"zone\":{\"postalCode\":\"08204\"}}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.zone.postalCode").value("08204"));
+        mvc.perform(post("/api/lists").header("Authorization",token).contentType("application/json")
+                .content("{\"name\":\"Casa\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.zone.postalCode").value("16002"));
+        var withoutPostal = users.findById(-711L).orElseThrow();
+        withoutPostal.setPostalCode(null);
+        em.flush();
+        mvc.perform(post("/api/lists").header("Authorization", bearer("cmp2@example.test")).contentType("application/json")
+                .content("{\"name\":\"Sin código\"}")).andExpect(status().isBadRequest());
     }
 
     @Test void independentMercadonaChoice() throws Exception {

@@ -34,10 +34,8 @@ public class ShoppingListService {
     private final LidlStores lidl;
 
     private ShoppingZone validateZone(ShoppingZone zone) {
-        if (zone == null) return null;
-        if ("".equals(zone.postalCode()) && zone.lidlStoreCode() == null && zone.mercadonaStoreCode() == null)
-            return null;
-        if (zone.postalCode() == null || !zone.postalCode().matches("(0[1-9]|[1-4][0-9]|5[0-2])[0-9]{3}"))
+        if (zone == null || zone.postalCode() == null
+                || !zone.postalCode().matches("(0[1-9]|[1-4][0-9]|5[0-2])[0-9]{3}"))
             throw new BadRequestException("Invalid postal code");
         if (zone.mercadonaStoreCode() != null) branches.mercadonaPostal(zone.mercadonaStoreCode());
         if (zone.lidlStoreCode() != null && lidl.directory().stream().noneMatch(s -> s.code().equals(zone.lidlStoreCode())))
@@ -60,7 +58,7 @@ public class ShoppingListService {
     @Transactional
     public ShoppingList create(User user, String name, String defaultStore, String emoji, ShoppingZone zone) {
         ShoppingList list = new ShoppingList();
-        list.setZone(validateZone(zone));
+        list.setZone(validateZone(zone != null ? zone : new ShoppingZone(user.getPostalCode(), null, null)));
         list.setName(name.trim());
         if (defaultStore != null && !defaultStore.isBlank()) {
             list.setDefaultStore(validateStore(defaultStore));
