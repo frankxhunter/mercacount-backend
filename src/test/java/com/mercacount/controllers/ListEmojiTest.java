@@ -50,8 +50,8 @@ class ListEmojiTest {
     @BeforeEach
     void seed() {
         db.update("""
-                insert into users(id, email, role, email_verified)
-                values (-913, ?, 'USER', true), (-914, ?, 'USER', true), (-915, ?, 'USER', true)
+                insert into users(id, email, role, email_verified, postal_code)
+                values (-913, ?, 'USER', true, '16002'), (-914, ?, 'USER', true, '16002'), (-915, ?, 'USER', true, '16002')
                 """, OWNER, MEMBER, OUTSIDER);
         db.update("""
                 insert into shopping_lists(id, name, created_by, created_at)

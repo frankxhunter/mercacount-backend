@@ -170,21 +170,21 @@ Aplica la misma regla de salida que `POST /api/lists/{id}/leave`. Las listas com
 
 `ListResponse`:
 ```json
-{ "id": 1, "name": "Casa", "emoji": "🏠", "defaultStore": "mercadona", "createdBy": 1, "createdAt": "2026-11-29T00:08:43.219Z", "memberCount": 2, "zone": null }
+{ "id": 1, "name": "Casa", "emoji": "🏠", "defaultStore": "mercadona", "createdBy": 1, "createdAt": "2026-11-29T00:08:43.219Z", "memberCount": 2, "zone": { "postalCode": "08204", "lidlStoreCode": null, "mercadonaStoreCode": null } }
 ```
 
 | Petición | Detalle |
 |---|---|
 | `GET /api/lists` | Lista de `ListResponse` de las listas de las que eres miembro, la más reciente primero |
-| `POST /api/lists` | Cuerpo `{ "name": "Casa", "defaultStore": "mercadona" }`. `name` obligatorio (≤60), `defaultStore` opcional (≤30, por defecto `mercadona`). `201` con `ListResponse`. Acepta `emoji` opcional. Quien crea la lista es miembro y creador |
+| `POST /api/lists` | Cuerpo `{ "name": "Casa", "defaultStore": "mercadona", "zone": { "postalCode": "08204" } }`. `name` obligatorio (≤60), `defaultStore` opcional (≤30, por defecto `mercadona`). `zone` opcional; si falta, se usa el código postal del perfil del creador. `201` con `ListResponse`. Acepta `emoji` opcional. Quien crea la lista es miembro y creador |
 | `POST /api/lists/emoji-suggestion` | Cuerpo `{ "name": "Casa" }` con nombre obligatorio (≤60). Devuelve `200` con `{ "emoji": "🏠" }` o `{ "emoji": null }` si se agotaron los emojis. La consulta requiere sesión y no crea ni reserva nada |
 | `GET /api/lists/{id}` | `200` con `ListResponse`; `404` si no existe o no eres miembro |
 | `PATCH /api/lists/{id}` | Cuerpo con `name`, `defaultStore` y/o `emoji` (opcionales; 1–60 y 1–30; en blanco → `400`). Cualquier miembro puede. Devuelve `ListResponse` |
 | `DELETE /api/lists/{id}` | `204`. Solo el creador; otro miembro recibe `403` `Only the creator can delete the list` |
 
-En `POST /api/lists` y `PATCH /api/lists/{id}` se puede enviar una zona compartida. Por ejemplo, `{"zone":{"postalCode":"08204","lidlStoreCode":"ES0243","mercadonaStoreCode":null}}`. El código es una cadena de cinco cifras con provincia de 01 a 52. Los identificadores son opcionales y se validan en los directorios. La cobertura comercial se comprueba al consultar el catálogo.
+Cada lista guarda su propia zona compartida. Por ejemplo, `{"zone":{"postalCode":"08204","lidlStoreCode":"ES0243","mercadonaStoreCode":null}}`. El código es una cadena de cinco cifras con provincia de 01 a 52. Los identificadores son opcionales y se validan en los directorios. La cobertura comercial se comprueba al consultar el catálogo.
 
-El objeto reemplaza la zona completa. Las sucursales omitidas se eligen automáticamente con ese código. Omitir `zone` o enviar null conserva el valor actual. En PATCH, `{"zone":{"postalCode":""}}` vuelve a usar el perfil de cada miembro. Las listas nuevas sin zona y las anteriores a V18 devuelven `zone: null`. No se copian datos del perfil en la lista. El evento `appearance` avisa de cambios en la zona y las tiendas.
+En `POST /api/lists`, si se omite `zone`, se guarda el código postal del perfil del creador y las sucursales se eligen automáticamente; sin código postal en el perfil se devuelve `400`. En `PATCH /api/lists/{id}`, el objeto `zone` reemplaza la zona completa, las sucursales omitidas se eligen automáticamente con ese código y omitir `zone` o enviar null conserva el valor actual. El código postal no puede quedar vacío: `{"zone":{"postalCode":""}}` devuelve `400`. La migración V19 copia la zona del perfil del creador en las listas anteriores sin zona; las que siguen sin zona mantienen el perfil como respaldo hasta editarlas. El evento `appearance` avisa de cambios en la zona y las tiendas.
 
 Si se omite `emoji` al crear la lista, el servidor elige un emoji libre entre los que mejor coinciden con el nombre. Si no queda ninguna coincidencia libre, elige otro de la selección, dando preferencia a 🛒, 🧺 y 📝. Se consideran las listas de las que la persona es miembro. Si ya usa todos los emojis, la API devuelve `"emoji": null`. Una elección manual puede repetir el emoji de otra lista. En `PATCH`, omitirlo o enviarlo como `null` conserva el valor actual. V15 asigna un emoji a las listas anteriores que carecen de uno cuando queda una opción libre para sus miembros. El selector acepta 🛒 🧺 🏠 👪 🪴 🎒 📝 ☕ 🍞 🥛 🍎 🥦 🥗 🍕 🍝 🍷 🔥 🎂 🎉 🎁 🎄 🏕️ ⛰️ 🏖️ 🧳 ✈️ 🐾 🍼 🧽 💊. Los valores fuera de esta selección reciben `400`.
 
@@ -203,7 +203,7 @@ Todos los miembros ven el email de los demás. Usa `displayName ?? email` para m
 
 ### Comparar productos de una lista
 
-Todas las operaciones de `/api/lists/{id}/comparison` requieren sesión y membresía (404 si falta). Se utiliza la zona de la lista o, si falta, el perfil. Una copia conserva la zona propia de la lista de origen. Si un catálogo está preparándose se devuelve 503. Se comparan artículos activos, sin activar los programados ni cambiar la selección de tiendas de la lista.
+Todas las operaciones de `/api/lists/{id}/comparison` requieren sesión y membresía (404 si falta). Se utiliza la zona compartida de la lista; en listas antiguas sin zona se usa el perfil. Una copia conserva la zona propia de la lista de origen. Si un catálogo está preparándose se devuelve 503. Se comparan artículos activos, sin activar los programados ni cambiar la selección de tiendas de la lista.
 
 | Método y sufijo | Cuerpo o parámetros | Resultado |
 | --- | --- | --- |
@@ -245,9 +245,9 @@ La búsqueda acepta `store=mercadona` (por defecto), `store=lidl` o `store=both`
 
 `GET /api/catalog/branches?store=mercadona` o `store=lidl` requiere sesión. Devuelve `automatic` (código de referencia automática o null) y `branches` con `code`, `name`, `locality`, `address`, `postalCode` y `distanceKm` (aproximada, null sin coordenadas). Se ordenan por distancia a la zona del perfil. La selección manual de cada cadena tiene prioridad.
 
-En `/api/catalog/branches` el parámetro opcional `postalCode` permite previsualizar las tiendas de otra zona sin guardarla. En `/api/catalog/search` y `/api/catalog/products/{id}` pasa `listId` para usar la zona de la lista. Un usuario ajeno recibe 404. Sin ese parámetro se usa el perfil. Al añadir a una lista con zona propia se verifica el almacén del producto. Los artículos previos y los pedidos conservan sus referencias.
+En `/api/catalog/branches` el parámetro opcional `postalCode` permite previsualizar las tiendas de otra zona sin guardarla. En `/api/catalog/search` y `/api/catalog/products/{id}` pasa `listId` para usar la zona de la lista. Un usuario ajeno recibe 404. Sin ese parámetro se usa el perfil. Al añadir a una lista se verifica el almacén del producto en su zona. Los artículos previos y los pedidos conservan sus referencias.
 
-En Mercadona se sugiere la primera sucursal del mismo código postal por distancia. Sin coincidencia se muestra la zona. Se usa el catálogo online de la zona del perfil o, con selección manual, el del código postal de la sucursal. Consulta [Directorio](docs/BRANCHES.md).
+En Mercadona se sugiere la primera sucursal del mismo código postal por distancia. Sin coincidencia se muestra la zona. Se usa el catálogo online de la zona de la lista o del perfil o, con selección manual, el del código postal de la sucursal. Consulta [Directorio](docs/BRANCHES.md).
 
 `GET /api/catalog/lidl-stores` requiere sesión y devuelve el directorio de Lidl Plus como una lista de objetos con `code`, `name`, `locality`, `address` y `postalCode`. Si el directorio no está disponible y no hay copia en memoria, devuelve una lista vacía.
 
@@ -259,7 +259,7 @@ La primera búsqueda activa la descarga en segundo plano. Los primeros lotes se 
 
 Para consultas que incluyen Mercadona
 
-1. Si la lista no tiene zona y Mercadona no tiene sucursal ni código postal, pide el código postal (`PATCH /api/me`).
+1. Si una lista antigua no tiene zona y Mercadona no tiene sucursal ni código postal en el perfil, pide el código postal (`PATCH /api/me`).
 2. Busca con `GET /api/catalog/search?listId=1&store=mercadona` o `store=both`.
 3. Si responde `503` con `The catalog for your area is being downloaded...`, es la primera descarga de ese almacén: muestra
    "Preparando el catálogo de tu zona" y reintenta cada pocos segundos. Puede tardar varios minutos.
@@ -377,7 +377,8 @@ export interface AuthResponse {
   expiresInMs: number; refreshExpiresInMs: number; email: string;
 }
 export interface Me { id: number; email: string; displayName: string | null; postalCode: string | null; lidlStoreCode: string | null; mercadonaStoreCode: string | null; emailVerified: boolean; }
-export interface ShoppingList { id: number; name: string; emoji: string | null; defaultStore: string; createdBy: number; createdAt: string; memberCount: number; }
+export interface ShoppingZone { postalCode: string; lidlStoreCode?: string | null; mercadonaStoreCode?: string | null; }
+export interface ShoppingList { id: number; name: string; emoji: string | null; defaultStore: string; createdBy: number; createdAt: string; memberCount: number; zone: ShoppingZone | null; }
 export interface Member { userId: number; email: string; displayName: string | null; joinedAt: string; }
 export interface Invitation { id: number; code: string; link: string; expiresAt: string; revoked: boolean; }
 export interface Product {
