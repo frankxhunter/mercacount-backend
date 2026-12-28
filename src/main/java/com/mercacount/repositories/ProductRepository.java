@@ -63,6 +63,18 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
             ) history ON history.product_id = p.id
             """ + ELIGIBLE;
 
+    @Query(value = AVAILABLE + """
+              AND (:favoritesOnly = FALSE OR history.product_id IS NOT NULL)
+              AND p.unit_price_cents > 0 AND p.search_name LIKE concat('%', :term, '%')
+              AND NOT EXISTS (SELECT 1 FROM products local JOIN warehouses lw ON lw.id = local.warehouse_id
+                              WHERE local.warehouse_id = :home AND local.external_id = p.external_id
+                              AND local.active AND (local.valid_until IS NULL OR local.valid_until > CURRENT_TIMESTAMP)
+                              AND (lw.store <> 'lidl' OR (local.unit_price_cents > 0 AND
+                                   (local.image_url LIKE 'https://mam.cdn.schwarz/m/%' OR local.image_url LIKE 'https://www.lidl.es/assets/gcp%'))))
+            """, nativeQuery = true)
+    List<SearchResult> nearby(@Param("warehouseId") Long warehouse, @Param("home") Long home, @Param("term") String term,
+                              @Param("userId") long userId, @Param("favoritesOnly") boolean favoritesOnly);
+
     @Query(value = AVAILABLE, nativeQuery = true)
     List<SearchResult> candidates(@Param("warehouseId") Collection<Long> warehouseId, @Param("userId") long userId);
 

@@ -93,6 +93,11 @@ public final class ProductSearch {
 
     public String lookupTerm() {
         if ("mercadona".equals(store) || !needs.isEmpty()) return "";
+        return nearbyTerm("lidl");
+    }
+
+    public String nearbyTerm(String chain) {
+        if (store != null && !store.equals(chain)) return "";
         return terms.stream().filter(t -> !t.equals("sin")).max(Comparator.comparingInt(String::length)).orElse("");
     }
 

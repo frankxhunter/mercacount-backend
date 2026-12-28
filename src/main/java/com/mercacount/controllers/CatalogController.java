@@ -8,6 +8,7 @@ import com.mercacount.catalog.LidlStores.Store;
 import com.mercacount.dto.CatalogDtos.ProductPage;
 import com.mercacount.dto.CatalogDtos.ProductResponse;
 import com.mercacount.services.CatalogService;
+import com.mercacount.services.NearbyCatalog;
 import com.mercacount.services.CurrentUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -23,7 +24,18 @@ public class CatalogController {
     private final ShoppingListService lists;
     private final CurrentUserService currentUser;
     private final CatalogService catalog;
+    private final NearbyCatalog nearby;
     private final LidlStores lidlStores;
+
+    @GetMapping("/nearby")
+    public NearbyCatalog.Results nearby(Principal principal, @RequestParam Long listId,
+                                        @RequestParam String q, @RequestParam String store) {
+        var user = currentUser.get(principal);
+        var list = lists.requireMembership(listId, user);
+        if (!list.accepts(store))
+            throw new com.mercacount.exceptions.BadRequestException("Store not allowed in this list");
+        return nearby.search(ShoppingZone.resolve(user, list), store, q, user.getId());
+    }
 
     @GetMapping("/branches")
     public BranchDirectory.Directory branches(Principal principal, @RequestParam String store,
@@ -53,7 +65,10 @@ public class CatalogController {
             var branch = lidlStores.selected(zone.lidlStoreCode(), zone.postalCode());
             label = branch.label(zone.postalCode(), zone.lidlStoreCode());
         }
-        return ProductPage.from(results, label);
+        var favorites = listId != null && page == 0
+                ? nearby.favorites(zone, store, q, user.getId())
+                : java.util.List.<com.mercacount.dto.CatalogDtos.NearbyOffer>of();
+        return ProductPage.from(results, label, favorites);
     }
 
     @GetMapping("/products/{id}")

@@ -13,6 +13,8 @@ import java.time.Instant;
 @Entity
 @Table(name = "warehouses", uniqueConstraints = @UniqueConstraint(columnNames = {"store", "code"}))
 public class Warehouse {
+    // Referencias puntuales sin una suscripción a la sincronización diaria.
+    public static final String STATUS_PARTIAL = "PARTIAL";
     public static final String STATUS_RUNNING = "RUNNING";
     public static final String STATUS_OK = "OK";
     public static final String STATUS_FAILED = "FAILED";

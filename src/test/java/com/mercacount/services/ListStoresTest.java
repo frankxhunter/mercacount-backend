@@ -43,7 +43,7 @@ class ListStoresTest {
         service.update(2L, user, null, "lidl", null);
         var products = mock(ProductRepository.class);
         var items = mock(ItemRepository.class);
-        var itemService = new ItemService(items, products, mock(CatalogService.class), members, service);
+        var itemService = new ItemService(items, products, mock(CatalogService.class), mock(NearbyCatalog.class), members, service);
         when(products.findById(3L)).thenReturn(Optional.of(new Product(new Warehouse("mercadona", "test"), "23")));
         var request = new CreateItemRequest(3L, 1, "once", null, List.of(1L));
         assertThrows(BadRequestException.class, () -> itemService.create(2L, user, request));

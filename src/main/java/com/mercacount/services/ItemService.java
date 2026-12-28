@@ -30,6 +30,7 @@ public class ItemService {
     private final ItemRepository items;
     private final ProductRepository products;
     private final CatalogService catalog;
+    private final NearbyCatalog nearby;
     private final ListMemberRepository members;
     private final ShoppingListService lists;
 
@@ -58,7 +59,7 @@ public class ItemService {
     @Transactional
     public ItemResponse create(Long listId, User user, CreateItemRequest request) {
         var list = lists.requireMembership(listId, user);
-        Product product = list.getZone() != null
+        Product product = request.nearbyCode() == null && list.getZone() != null
                 ? catalog.get(list.getZone(), request.productId())
                 : products.findById(request.productId())
                         .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
@@ -72,6 +73,10 @@ public class ItemService {
         Item item = new Item();
         item.setListId(listId);
         item.setProduct(product);
+        if (request.nearbyCode() != null) {
+            item.setNearbyName(nearby.validate(com.mercacount.models.ShoppingZone.resolve(user, list), product, request.nearbyCode()));
+            item.setNearbyCode(request.nearbyCode());
+        }
         item.setQuantity(request.quantity());
         item.setKind(request.kind());
         item.setState(Item.STATE_ACTIVE);

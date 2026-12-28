@@ -68,7 +68,7 @@ public class WarehouseService {
 
     private Warehouse lidlWarehouse(String code) {
         Warehouse warehouse = findOrCreate("lidl", code);
-        if (warehouse.getLastSyncStatus() == null
+        if (warehouse.getLastSyncStatus() == null || Warehouse.STATUS_PARTIAL.equals(warehouse.getLastSyncStatus())
                 || (Warehouse.STATUS_RUNNING.equals(warehouse.getLastSyncStatus()) && !sync.isRunning(warehouse.getId()))
                 || (Warehouse.STATUS_FAILED.equals(warehouse.getLastSyncStatus())
                 && warehouse.getLastSyncFinishedAt().isBefore(Instant.now().minusSeconds(60)))) {
@@ -94,10 +94,20 @@ public class WarehouseService {
         return warehouse;
     }
 
+    Warehouse nearbyLidl(String code) {
+        return findOrCreate("lidl", code, Warehouse.STATUS_PARTIAL);
+    }
+
     private Warehouse findOrCreate(String store, String code) {
+        return findOrCreate(store, code, null);
+    }
+
+    private Warehouse findOrCreate(String store, String code, String status) {
         return warehouses.findByStoreAndCode(store, code).orElseGet(() -> {
             try {
-                return warehouses.save(new Warehouse(store, code));
+                var warehouse = new Warehouse(store, code);
+                warehouse.setLastSyncStatus(status);
+                return warehouses.save(warehouse);
             } catch (DataIntegrityViolationException e) {
                 return warehouses.findByStoreAndCode(store, code).orElseThrow(() -> e);
             }
