@@ -140,6 +140,15 @@ public class LidlCatalogProvider implements CatalogProvider {
 
     /** Recupera referencias que quedaron fuera del límite de 40 resultados por consulta. */
     public List<ProductData> lookup(String warehouseCode, String term) {
+        try {
+            return lookupOrThrow(warehouseCode, term);
+        } catch (IllegalStateException e) {
+            log.warn("Lidl live search unavailable for {}", warehouseCode, e);
+            return List.of();
+        }
+    }
+
+    public List<ProductData> lookupOrThrow(String warehouseCode, String term) {
         String store = "ES".equals(warehouseCode) ? LidlStores.DEFAULT_CODE : warehouseCode;
         if (!store.matches("ES[0-9]{4}") || term.length() < 3 || term.length() > 100) return List.of();
         String normalized = TextNormalizer.normalize(term);
@@ -155,10 +164,10 @@ public class LidlCatalogProvider implements CatalogProvider {
             return matches;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (IOException | ExecutionException | IllegalStateException e) {
-            log.warn("Lidl live search unavailable for {}", store, e);
+            throw new IllegalStateException(e);
+        } catch (IOException | ExecutionException e) {
+            throw new IllegalStateException(e);
         }
-        return List.of();
     }
 
     private JsonNode search(String store, String term) throws IOException, InterruptedException {

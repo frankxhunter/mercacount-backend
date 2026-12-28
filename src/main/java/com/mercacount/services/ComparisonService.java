@@ -201,6 +201,9 @@ public class ComparisonService {
                 item.setCreatedAt(Instant.now());
             }
             if (replace && !destination.accepts(choice.product().store())) destination.setDefaultStore("both");
+            boolean original = choice.product().id().equals(source.getProduct().getId());
+            item.setNearbyCode(original ? source.getNearbyCode() : null);
+            item.setNearbyName(original ? source.getNearbyName() : null);
             item.setProduct(products.getReferenceById(choice.product().id()));
             item.setQuantity(choice.quantity());
             items.save(item);

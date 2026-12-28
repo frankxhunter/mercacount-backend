@@ -28,10 +28,12 @@ public final class CatalogDtos {
         }
     }
 
-    public record ProductPage(List<SearchResult> items, int page, int size, long total, String lidlStore) {
-        public static ProductPage from(Page<SearchResult> page, String lidlStore) {
+    public record NearbyOffer(SearchResult product, String nearbyCode, String nearbyName, double distanceKm) {}
+
+    public record ProductPage(List<SearchResult> items, int page, int size, long total, String lidlStore, List<NearbyOffer> nearbyFavorites) {
+        public static ProductPage from(Page<SearchResult> page, String lidlStore, List<NearbyOffer> favorites) {
             return new ProductPage(page.getContent(),
-                    page.getNumber(), page.getSize(), page.getTotalElements(), lidlStore);
+                    page.getNumber(), page.getSize(), page.getTotalElements(), lidlStore, favorites);
         }
     }
 }

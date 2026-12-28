@@ -1,5 +1,6 @@
 package com.mercacount.services;
 
+import com.mercacount.models.Warehouse;
 import com.mercacount.repositories.WarehouseRepository;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -24,8 +25,9 @@ public class CatalogScheduler {
     public void refreshLidl() {
         var cutoff = java.time.Instant.now().minus(java.time.Duration.ofHours(24));
         for (var w : warehouses.findAll()) {
-            if ("lidl".equals(w.getStore()) && (w.getLastSyncFinishedAt() == null
-                    || w.getLastSyncFinishedAt().isBefore(cutoff) || "RUNNING".equals(w.getLastSyncStatus())))
+            if (!"lidl".equals(w.getStore()) || Warehouse.STATUS_PARTIAL.equals(w.getLastSyncStatus())) continue;
+            if (w.getLastSyncFinishedAt() == null || w.getLastSyncFinishedAt().isBefore(cutoff)
+                    || Warehouse.STATUS_RUNNING.equals(w.getLastSyncStatus()))
                 sync.requestSync(w.getId());
         }
     }

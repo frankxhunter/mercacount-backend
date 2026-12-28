@@ -286,6 +286,16 @@ Cada elemento incluye `favorite` y `related`. Los relacionados aparecen después
 ```
 `total` es el número total de resultados (no de páginas). Errores: `400` `Set your postal code first`; `503` mientras se descarga.
 
+Con `listId`, la primera página incluye `nearbyFavorites`, hasta 20 ofertas cercanas vigentes del historial personal con el formato de `items` de la búsqueda cercana. Se incluyen artículos añadidos por el usuario y compras en las que participó mientras siga siendo miembro. Se admiten búsquedas vacías. Estas ofertas se muestran al principio y quedan fuera de `total` y de la paginación local.
+
+### `GET /api/catalog/nearby?listId=1&store=both&q=arroz%20vaporizado`
+
+Requiere los tres parámetros y pertenecer a la lista. Admite `lidl`, `mercadona` o `both` según la selección permitida. Una consulta admite hasta 255 caracteres normalizados. Se busca con una palabra significativa de 3 a 100 caracteres y se aplican los filtros del buscador. Se consultan hasta tres ubicaciones por cadena dentro de 10 km del centro postal, con hasta 40 resultados por ubicación. Se omiten relacionados y referencias vigentes de la tienda habitual. Para cada cadena y referencia se conserva el origen más cercano.
+
+Devuelve `{ items: [{ product, nearbyCode, nearbyName, distanceKm }], pending, partial }`. El producto tiene el formato de un resultado de búsqueda. La distancia es aproximada. `pending` indica que se está preparando un catálogo y `partial` que alguna consulta falló o agotó el tiempo. En ambos casos se pueden mostrar los resultados recibidos y reintentar. Los precios son de referencia.
+
+Para añadirlo se envían `productId` y `nearbyCode` junto a los campos habituales de `POST /api/lists/{id}/items`. El servidor valida el origen y devuelve 404 si no corresponde. Sin código sigue vigente la comprobación habitual de zona. Las respuestas de artículos incluyen `nearbyCode` y `nearbyName` opcionales, también tras recargar. El alta conserva la zona de la lista.
+
 ### `GET /api/catalog/products/{id}`
 `200` con `ProductResponse`; `404` `Product not found` si no existe o no es del almacén del usuario. ⚠️ Puede devolver un
 producto que Mercadona ya no vende (la API aún no expone ese estado).

@@ -32,6 +32,9 @@ public class Item {
     @JoinColumn(name = "product_id", nullable = false)
     private Product product;
 
+    private String nearbyCode;
+    private String nearbyName;
+
     @Column(nullable = false)
     private int quantity;
 

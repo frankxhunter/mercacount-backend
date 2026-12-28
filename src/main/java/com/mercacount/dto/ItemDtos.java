@@ -38,7 +38,11 @@ public final class ItemDtos {
             String kind,
             @Valid RecurrenceRequest recurrence,
             @NotEmpty(message = "At least one participant is required")
-            List<@NotNull Long> participantIds) {
+            List<@NotNull Long> participantIds,
+            @jakarta.validation.constraints.Size(max = 21) String nearbyCode) {
+        public CreateItemRequest(Long productId, Integer quantity, String kind, RecurrenceRequest recurrence, List<Long> participantIds) {
+            this(productId, quantity, kind, recurrence, participantIds, null);
+        }
     }
 
     public record UpdateItemRequest(
@@ -62,7 +66,7 @@ public final class ItemDtos {
             Instant nextAppearance,
             String state,
             Long addedBy,
-            List<Long> participantIds) {
+            List<Long> participantIds, String nearbyCode, String nearbyName) {
 
         public static ItemResponse from(Item item) {
             RecurrenceResponse recurrence = item.getRecurrenceEvery() == null || item.getRecurrenceUnit() == null
@@ -70,7 +74,7 @@ public final class ItemDtos {
                     : new RecurrenceResponse(item.getRecurrenceEvery(), item.getRecurrenceUnit());
             return new ItemResponse(item.getId(), ProductResponse.from(item.getProduct()), item.getQuantity(),
                     item.getKind(), recurrence, item.getNextAppearance(), item.getState(), item.getAddedBy(),
-                    List.copyOf(item.getParticipantIds()));
+                    List.copyOf(item.getParticipantIds()), item.getNearbyCode(), item.getNearbyName());
         }
     }
 }

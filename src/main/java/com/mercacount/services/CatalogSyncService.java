@@ -113,6 +113,8 @@ public class CatalogSyncService {
     /** Lanza la sincronización de todos los almacenes conocidos (la usa el refresco programado). */
     public void requestSyncAll() {
         for (Warehouse w : warehouses.findAll()) {
+            // Las consultas puntuales de Lidl no suscriben la sucursal al catálogo completo.
+            if (Warehouse.STATUS_PARTIAL.equals(w.getLastSyncStatus())) continue;
             requestSync(w.getId());
         }
     }
