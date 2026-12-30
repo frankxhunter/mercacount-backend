@@ -9,6 +9,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 
 @Getter
 @Setter
@@ -16,6 +18,13 @@ import java.util.List;
 @Entity
 @Table(name = "orders")
 public class ShoppingOrder {
+
+    @ElementCollection
+    @org.hibernate.annotations.BatchSize(size = 64)
+    @CollectionTable(name = "order_shipping_shares", joinColumns = @JoinColumn(name = "order_id"))
+    @MapKeyColumn(name = "user_id")
+    @Column(name = "cents", nullable = false)
+    private Map<Long, Integer> shippingShares = new HashMap<>();
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

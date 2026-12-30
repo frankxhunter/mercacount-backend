@@ -93,7 +93,13 @@ public class OrderService {
         order.setListId(listId);
         order.setPaidBy(request.paidBy());
         order.setShippingCents(request.shippingCents());
-        order.setShippingParticipantIds(memberIds.toArray(Long[]::new));
+        Set<Long> shippingIds = memberIds;
+        if (request.shippingShares() != null) {
+            validateShares(request.shippingShares(), memberIds, request.shippingCents());
+            order.getShippingShares().putAll(request.shippingShares());
+            shippingIds = request.shippingShares().keySet();
+        }
+        order.setShippingParticipantIds(shippingIds.toArray(Long[]::new));
         order.setCreatedAt(Instant.now());
         order.setPurchaseDate(request.purchaseDate() != null ? request.purchaseDate()
                 : LocalDate.ofInstant(order.getCreatedAt(), ZoneId.of("Europe/Madrid")));
@@ -130,6 +136,10 @@ public class OrderService {
             if (unitPriceCents <= 0) throw new BadRequestException("Enter the price on the receipt");
             long newTotal = total + (long) requested.quantity() * unitPriceCents;
             if (newTotal > Integer.MAX_VALUE) throw new BadRequestException("Order total too large");
+            if (requested.shares() != null) {
+                validateShares(requested.shares(), memberIds, newTotal - total);
+                participantIds = List.copyOf(requested.shares().keySet());
+            }
             total = (int) newTotal;
 
             OrderLine line = new OrderLine();
@@ -139,6 +149,7 @@ public class OrderService {
             line.setQuantity(requested.quantity());
             line.setUnitPriceCents(unitPriceCents);
             line.setParticipantIds(new ArrayList<>(participantIds));
+            if (requested.shares() != null) line.getShares().putAll(requested.shares());
             order.addLine(line);
 
             if (Item.KIND_RECURRING.equals(item.getKind())
@@ -173,6 +184,14 @@ public class OrderService {
         return response(calculateBalances(listId));
     }
 
+    private static void validateShares(Map<Long, Integer> shares, Set<Long> members, long total) {
+        if (shares.isEmpty() || !members.containsAll(shares.keySet())
+                || shares.values().stream().anyMatch(c -> c == null || c < 0)
+                || shares.values().stream().mapToLong(Integer::longValue).sum() != total) {
+            throw new BadRequestException("Invalid order shares");
+        }
+    }
+
     private Map<Long, Long> calculateBalances(Long listId) {
         List<ListMember> listMembers = members.findAllByList(listId);
         List<Long> memberIds = listMembers.stream().map(m -> m.getUser().getId()).toList();
@@ -190,19 +209,13 @@ public class OrderService {
                         ? List.of(order.getPaidBy())
                         : line.getParticipantIds();
                 long lineTotal = (long) line.getQuantity() * line.getUnitPriceCents();
-                long[] parts = splitCents(lineTotal, participants.size());
-                for (int i = 0; i < participants.size(); i++) {
-                    balances.merge(participants.get(i), -parts[i], Long::sum);
-                }
+                debit(balances, line.getShares(), participants, lineTotal);
             }
 
             List<Long> shippingParticipants = order.getShippingParticipantIds() == null
                     ? memberIds : List.of(order.getShippingParticipantIds());
             if (order.getShippingCents() > 0) {
-                long[] shippingParts = splitCents(order.getShippingCents(), shippingParticipants.size());
-                for (int i = 0; i < shippingParticipants.size(); i++) {
-                    balances.merge(shippingParticipants.get(i), -shippingParts[i], Long::sum);
-                }
+                debit(balances, order.getShippingShares(), shippingParticipants, order.getShippingCents());
             }
         }
 
@@ -227,16 +240,17 @@ public class OrderService {
         return ids;
     }
 
-    private static long[] splitCents(long total, int parts) {
-        if (parts <= 0) {
-            return new long[0];
+    private static void debit(Map<Long, Long> balances, Map<Long, Integer> shares,
+                              List<Long> participants, long total) {
+        if (!shares.isEmpty()) {
+            shares.forEach((id, cents) -> balances.merge(id, -cents.longValue(), Long::sum));
+        } else if (!participants.isEmpty()) {
+            // Orders placed before explicit shares used equal parts in participant order.
+            int count = participants.size();
+            for (int i = 0; i < count; i++) {
+                long part = total / count + (i < total % count ? 1 : 0);
+                balances.merge(participants.get(i), -part, Long::sum);
+            }
         }
-        long base = total / parts;
-        long rest = total - base * parts;
-        long[] result = new long[parts];
-        for (int i = 0; i < parts; i++) {
-            result[i] = base + (i < rest ? 1 : 0);
-        }
-        return result;
     }
 }

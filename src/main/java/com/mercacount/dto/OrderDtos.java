@@ -10,6 +10,7 @@ import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 public final class OrderDtos {
     private OrderDtos() {
@@ -21,7 +22,12 @@ public final class OrderDtos {
             @NotNull(message = "Quantity is required")
             @Min(value = 1, message = "Quantity must be at least 1")
             Integer quantity,
-            @Min(1) Integer unitPriceCents) {
+            @Min(1) Integer unitPriceCents,
+            Map<Long, Integer> shares) {
+        public NewOrderLineRequest(Long itemId, Integer quantity, Integer price) {
+            this(itemId, quantity, price, null);
+        }
+
         public NewOrderLineRequest(Long itemId, Integer quantity) {
             this(itemId, quantity, null);
         }
@@ -35,7 +41,11 @@ public final class OrderDtos {
             @Min(value = 0, message = "Shipping cannot be negative")
             Integer shippingCents,
             @NotEmpty(message = "At least one line is required")
-            List<@Valid NewOrderLineRequest> lines) {
+            List<@NotNull @Valid NewOrderLineRequest> lines,
+            Map<Long, Integer> shippingShares) {
+        public CreateOrderRequest(LocalDate date, Long payer, Integer shipping, List<NewOrderLineRequest> lines) {
+            this(date, payer, shipping, lines, null);
+        }
     }
 
     public record OrderLineResponse(
@@ -43,11 +53,11 @@ public final class OrderDtos {
             String name, String store,
             int quantity,
             int unitPriceCents,
-            List<Long> participantIds) {
+            List<Long> participantIds, Map<Long, Integer> shares) {
 
         public static OrderLineResponse from(OrderLine line) {
             return new OrderLineResponse(line.getProductId(), line.getName(), line.getStore(), line.getQuantity(),
-                    line.getUnitPriceCents(), List.copyOf(line.getParticipantIds()));
+                    line.getUnitPriceCents(), List.copyOf(line.getParticipantIds()), Map.copyOf(line.getShares()));
         }
     }
 
@@ -59,13 +69,13 @@ public final class OrderDtos {
             int shippingCents,
             List<Long> shippingParticipantIds,
             int totalCents,
-            List<OrderLineResponse> lines) {
+            List<OrderLineResponse> lines, Map<Long, Integer> shippingShares) {
 
         public static OrderResponse from(ShoppingOrder order) {
             return new OrderResponse(order.getId(), order.getCreatedAt(), order.getPurchaseDate(), order.getPaidBy(),
                     order.getShippingCents(), order.getShippingParticipantIds() == null
                             ? null : List.of(order.getShippingParticipantIds()), order.getTotalCents(),
-                    order.getLines().stream().map(OrderLineResponse::from).toList());
+                    order.getLines().stream().map(OrderLineResponse::from).toList(), Map.copyOf(order.getShippingShares()));
         }
     }
 
