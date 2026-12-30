@@ -1,6 +1,17 @@
 package com.mercacount.services;
 
 import com.mercacount.models.ShoppingZone;
+import com.mercacount.models.StoreSelection;
+import com.mercacount.catalog.DiaSearch;
+import com.mercacount.catalog.ProductData;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import com.mercacount.catalog.PriceMatcher;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import java.time.Duration;
+import java.time.Instant;
 import com.mercacount.catalog.BranchDirectory;
 import com.mercacount.catalog.TextNormalizer;
 import com.mercacount.catalog.SearchPreferences;
@@ -35,6 +46,11 @@ public class CatalogService {
 
     private final LidlCatalogProvider lidl;
     private final CatalogWriter writer;
+    private final DiaSearch dia;
+    private final java.util.concurrent.Semaphore diaSlots = new java.util.concurrent.Semaphore(4);
+    private enum DiaStatus { OK, NO_DELIVERY, UNAVAILABLE }
+    private final Cache<String, DiaStatus> diaQueries = Caffeine.newBuilder()
+            .maximumSize(2000).expireAfterWrite(Duration.ofHours(2)).build();
     private final java.util.concurrent.Semaphore lookupSlot = new java.util.concurrent.Semaphore(1);
 
     public Page<SearchResult> search(User user, String query, int page, int size) {
@@ -50,19 +66,37 @@ public class CatalogService {
     }
 
     public Page<SearchResult> search(User user, String query, int page, int size, String selection, boolean suggestions, ShoppingZone zone) {
-        String store = ShoppingListService.validateStore(selection);
-        var ids = new java.util.ArrayList<Long>();
-        Warehouse branch = "mercadona".equals(store) ? null : warehouseFor(zone, "lidl");
-        if (branch != null) ids.add(branch.getId());
-        if (!"lidl".equals(store)) ids.add(warehouseFor(zone, DEFAULT_STORE).getId());
+        return searchPage(user, query, page, size, selection, suggestions, zone).results();
+    }
+
+    public record SearchPage(Page<SearchResult> results, String diaWarning) {}
+
+    public SearchPage searchPage(User user, String query, int page, int size, String selection, boolean suggestions, ShoppingZone zone) {
+        var stores = StoreSelection.parse(selection);
         String q = TextNormalizer.normalize(query);
-        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE));
-        if (q.isEmpty()) return products.browse(ids, user.getId(), suggestions, pageable);
         if (q.length() > 255) throw new BadRequestException("Search query too long");
+        var ids = new java.util.ArrayList<Long>();
+        Warehouse branch = null;
+        Warehouse diaWarehouse = null;
+        for (String store : stores) {
+            var warehouse = warehouseFor(zone, store);
+            ids.add(warehouse.getId());
+            if ("lidl".equals(store)) branch = warehouse;
+            if ("dia".equals(store)) diaWarehouse = warehouse;
+        }
+        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE));
+        if (q.isEmpty()) return new SearchPage(products.browse(ids, user.getId(), suggestions, pageable), null);
         var search = new ProductSearch(q);
+        var diaStatus = diaWarehouse != null && page == 0 ? refreshDia(diaWarehouse, search.diaTerm()) : DiaStatus.OK;
+        if (diaStatus == DiaStatus.NO_DELIVERY) {
+            if (stores.size() == 1) throw new BadRequestException("Dia does not deliver to this postal code");
+            ids.remove(diaWarehouse.getId());
+        }
         var affinity = preferences.map(provider -> provider.affinity(user.getId(), q)).orElseGet(java.util.Map::of);
         var similarity = semantics.scorer(search.semanticQuery());
         var results = search.rank(products.candidates(ids, user.getId()), pageable, similarity, affinity);
+        if (diaStatus == DiaStatus.UNAVAILABLE && results.isEmpty() && stores.size() == 1)
+            throw new CatalogUnavailableException("Dia search temporarily unavailable");
         String lookup = search.lookupTerm();
         if (branch != null && page == 0 && lookup.length() >= 3 && lookup.length() <= 100
                 && results.getContent().stream().noneMatch(p -> "lidl".equals(p.store()))
@@ -71,13 +105,56 @@ public class CatalogService {
                 var extra = lidl.lookup(branch.getCode(), lookup);
                 if (!extra.isEmpty()) {
                     writer.upsertBatch(branch.getId(), extra, java.time.Instant.now());
-                    return search.rank(products.candidates(ids, user.getId()), pageable, similarity, affinity);
+                    results = search.rank(products.candidates(ids, user.getId()), pageable, similarity, affinity);
                 }
             } finally {
                 lookupSlot.release();
             }
         }
-        return results;
+        return new SearchPage(results, diaStatus == DiaStatus.OK ? null : diaStatus.name());
+    }
+
+    // Only public catalog product names leave the server. Keep requests bounded on large lists.
+    boolean prepareDia(ShoppingZone zone, List<String> names) {
+        if (names.isEmpty()) return true;
+        var warehouse = warehouseFor(zone, "dia");
+        var terms = names.stream().map(PriceMatcher::lookupTerm).filter(t -> t.length() >= 3).distinct().toList();
+        var deadline = Instant.now().plusSeconds(6);
+        boolean complete = true;
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int i = 0; i < terms.size(); i += 3) {
+                if (Instant.now().isAfter(deadline)) return false;
+                var requests = terms.subList(i, Math.min(i + 3, terms.size())).stream()
+                        .map(term -> CompletableFuture.supplyAsync(() -> refreshDia(warehouse, term), pool)).toList();
+                for (var request : requests) {
+                    var status = request.join();
+                    if (status == DiaStatus.NO_DELIVERY) return false;
+                    if (status != DiaStatus.OK) complete = false;
+                }
+            }
+        }
+        return complete;
+    }
+
+    private DiaStatus refreshDia(Warehouse warehouse, String term) {
+        if (term.length() < 3 || term.length() > 100) return DiaStatus.OK;
+        try {
+            return diaQueries.get(warehouse.getCode() + ":" + term, key -> {
+                if (!diaSlots.tryAcquire()) throw new IllegalStateException("Dia busy");
+                List<ProductData> batch;
+                try {
+                    batch = dia.lookup(term, warehouse.getCode());
+                } catch (DiaSearch.NoDelivery ignored) {
+                    return DiaStatus.NO_DELIVERY;
+                } finally {
+                    diaSlots.release();
+                }
+                if (!batch.isEmpty()) writer.upsertBatch(warehouse.getId(), batch, Instant.now());
+                return DiaStatus.OK;
+            });
+        } catch (IllegalStateException unavailable) {
+            return DiaStatus.UNAVAILABLE;
+        }
     }
 
     @org.springframework.transaction.annotation.Transactional(readOnly = true)
@@ -96,7 +173,11 @@ public class CatalogService {
         if (DEFAULT_STORE.equals(store) && postal == null) {
             throw new BadRequestException("Set your postal code first");
         }
+        if ("dia".equals(store) && zone.diaStoreCode() != null) postal = branches.diaPostal(zone.diaStoreCode());
         Warehouse w = "lidl".equals(store) ? warehouseService.lidlFor(zone) : warehouseService.forPostalCode(store, postal);
+        if ("dia".equals(store)) return w;
+        if ("carrefour".equals(store) && w.getProductCount() == 0 && w.getLastSyncFinishedAt() != null)
+            throw new CatalogUnavailableException("Carrefour catalog temporarily unavailable");
         if ("lidl".equals(store) && w.getLastSyncFinishedAt() == null
                 && products.countByWarehouseIdAndActiveTrue(w.getId()) > 0) return w;
         if (w.getLastSyncFinishedAt() == null || (w.getProductCount() == 0 && Warehouse.STATUS_FAILED.equals(w.getLastSyncStatus()))) {

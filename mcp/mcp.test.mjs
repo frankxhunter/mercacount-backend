@@ -40,6 +40,11 @@ function fixture() {
       assert.equal(headers.Authorization, 'Bearer mc');
       assert.equal(method, 'GET');
       if (url === lists) return Response.json([{ id: 9, name: 'Casa', createdBy: 12 }]);
+      if (url === lists + '/9/comparison?policy=standard&stores=carrefour%2Cdia') return Response.json({
+        name: 'Compra', stores: ['carrefour', 'dia'], lidlStore: null, diaPartial: true,
+        totals: { carrefour: { count: 0, cents: 0 }, dia: { count: 0, cents: 0 } },
+        compared: 0, originalCents: 0, mercadonaCents: 0, lidlCents: 0, optimizedCents: 0, lines: [],
+      });
       if (url === lists + '/9/comparison?policy=standard') return Response.json({
         name: 'Casa', lidlStore: 'Cuenca', compared: 0, originalCents: 0, mercadonaCents: 0, lidlCents: 0, optimizedCents: 0,
         lines: [{ itemId: 1, original: { product: { id: 1, name: 'Pan', store: 'mercadona' }, quantity: 1, totalCents: 99,
@@ -119,6 +124,10 @@ test('sesión MCP completa con lista compartida, variantes, confirmación y lect
   assert.equal(report.pending, 1);
   assert.equal(report.lines[0].cheapestStore, null);
   assert.equal(report.reviewUrl, 'https://www.mercacount.app/lists/9/comparison?policy=standard');
+  const online = (await call('mercacount_comparar_precios', { listId: 9, stores: ['carrefour', 'dia'] })).structuredContent;
+  assert.equal(online.diaPartial, true);
+  assert.equal(online.totals.carrefour.count, 0);
+  assert.match(online.reviewUrl, /stores=carrefour%2Cdia/);
   assert.equal(items[0].participantIds, undefined);
   assert.equal((await call('mercadona_carrito')).structuredContent.lines.length, 2);
   const preview = await call('mercadona_preparar_exportacion', { listId: 9 });
@@ -488,6 +497,10 @@ test('la búsqueda de ingredientes agrupa consultas y limita las páginas', asyn
   assert.deepEqual(calls, [['tomate', 0, 10, 'both', 7], ['pasta', 0, 10, 'both', 7]]);
   assert.ok((await call({ q: 'tomate', size: 21 })).isError);
   assert.equal(calls.length, 2);
+  for (const store of ['dia', 'carrefour', 'carrefour,dia', 'mercadona,lidl,carrefour,dia']) {
+    await call({ listId: 7, store, q: 'arroz' });
+    assert.deepEqual(calls.at(-1), ['arroz', 0, 10, store, 7]);
+  }
 });
 
 test('la lista mixta muestra ambas tiendas y solo exporta Mercadona aunque coincida la referencia', async () => {

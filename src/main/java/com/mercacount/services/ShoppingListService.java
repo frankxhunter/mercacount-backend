@@ -1,5 +1,7 @@
 package com.mercacount.services;
 
+import com.mercacount.models.StoreSelection;
+
 import com.mercacount.catalog.BranchDirectory;
 import com.mercacount.catalog.LidlStores;
 import com.mercacount.models.ShoppingZone;
@@ -38,16 +40,15 @@ public class ShoppingListService {
                 || !zone.postalCode().matches("(0[1-9]|[1-4][0-9]|5[0-2])[0-9]{3}"))
             throw new BadRequestException("Invalid postal code");
         if (zone.mercadonaStoreCode() != null) branches.mercadonaPostal(zone.mercadonaStoreCode());
+        if (zone.diaStoreCode() != null) branches.diaPostal(zone.diaStoreCode());
+        if (zone.carrefourStoreCode() != null) branches.carrefourPostal(zone.carrefourStoreCode());
         if (zone.lidlStoreCode() != null && lidl.directory().stream().noneMatch(s -> s.code().equals(zone.lidlStoreCode())))
             throw new BadRequestException("Unknown Lidl store");
         return zone;
     }
 
     static String validateStore(String store) {
-        String value = store.trim().toLowerCase(java.util.Locale.ROOT);
-        if (!List.of("mercadona", "lidl", "both").contains(value))
-            throw new BadRequestException("Unknown store");
-        return value;
+        return StoreSelection.canonical(store);
     }
 
     @Transactional
@@ -120,7 +121,7 @@ public class ShoppingListService {
         }
         if (defaultStore != null) {
             String store = validateStore(defaultStore);
-            if (!"both".equals(store) && lists.incompatibleItems(listId, store) > 0)
+            if (lists.incompatibleItems(listId, StoreSelection.parse(store)) > 0)
                 throw new BadRequestException("List contains products from another store");
             list.setDefaultStore(store);
         }

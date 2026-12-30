@@ -32,10 +32,24 @@ class ListStoresTest {
         service.update(2L, user, null, "both", null);
         assertTrue(list.accepts("lidl"));
         assertTrue(list.accepts("mercadona"));
-        when(lists.incompatibleItems(2L, "lidl")).thenReturn(1L);
+        when(lists.incompatibleItems(2L, List.of("lidl"))).thenReturn(1L);
         assertThrows(BadRequestException.class, () -> service.update(2L, user, null, "lidl", null));
         assertThrows(BadRequestException.class, () -> service.update(2L, user, null, "unknown", null));
         assertEquals("both", list.getDefaultStore());
+    }
+
+    @Test
+    void mixedSelectionsAreCanonicalAndBothKeepsItsOriginalMeaning() {
+        service.update(2L, user, null, "dia,carrefour,lidl,mercadona", null);
+        assertEquals("mercadona,lidl,carrefour,dia", list.getDefaultStore());
+        assertTrue(list.accepts("dia"));
+        assertTrue(list.accepts("carrefour"));
+        service.update(2L, user, null, "lidl,mercadona", null);
+        assertEquals("both", list.getDefaultStore());
+        assertFalse(list.accepts("dia"));
+        assertFalse(list.accepts("carrefour"));
+        for (var invalid : List.of("dia,dia", "both,dia", "carrefour,", "dia,other"))
+            assertThrows(BadRequestException.class, () -> ShoppingListService.validateStore(invalid));
     }
 
     @Test

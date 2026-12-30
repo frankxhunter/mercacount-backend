@@ -9,9 +9,11 @@ public final class MeDtos {
     private MeDtos() {
     }
 
-    public record MeResponse(Long id, String email, String displayName, String postalCode, boolean emailVerified, boolean googleLinked, String lidlStoreCode, String mercadonaStoreCode) {
+    public record MeResponse(Long id, String email, String displayName, String postalCode, boolean emailVerified, boolean googleLinked, String lidlStoreCode, String mercadonaStoreCode,
+                             String diaStoreCode, String carrefourStoreCode) {
         public static MeResponse from(User u) {
-            return new MeResponse(u.getId(), u.getEmail(), u.getDisplayName(), u.getPostalCode(), u.isEmailVerified(), u.getGoogleSubject() != null, u.getLidlStoreCode(), u.getMercadonaStoreCode());
+            return new MeResponse(u.getId(), u.getEmail(), u.getDisplayName(), u.getPostalCode(), u.isEmailVerified(), u.getGoogleSubject() != null, u.getLidlStoreCode(), u.getMercadonaStoreCode(),
+                    u.getDiaStoreCode(), u.getCarrefourStoreCode());
         }
     }
 
@@ -24,7 +26,9 @@ public final class MeDtos {
             @Pattern(regexp = "^\\d{5}$", message = "Postal code must have 5 digits")
             String postalCode,
             @Pattern(regexp = "(?:ES[0-9]{4})?") String lidlStoreCode,
-            @Pattern(regexp = "(?:[nwr][0-9]{1,20})?") String mercadonaStoreCode) {
+            @Pattern(regexp = "(?:[nwr][0-9]{1,20})?") String mercadonaStoreCode,
+            @Pattern(regexp = "(?:[nwr][0-9]{1,20})?") String diaStoreCode,
+            @Pattern(regexp = "(?:[nwr][0-9]{1,20})?") String carrefourStoreCode) {
     }
 
     public record DeviceTokenRequest(

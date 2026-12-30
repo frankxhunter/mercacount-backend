@@ -1,5 +1,7 @@
 package com.mercacount.services;
 
+import com.mercacount.models.StoreSelection;
+
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.mercacount.catalog.*;
@@ -66,7 +68,7 @@ public class NearbyCatalog {
         var search = new ProductSearch(q);
         var origins = new HashMap<Long, Option>();
         var candidates = new ArrayList<SearchResult>();
-        for (String chain : store.equals("both") ? List.of("lidl", "mercadona") : List.of(store)) {
+        for (String chain : StoreSelection.localChains(store)) {
             var home = catalog.warehouseFor(zone, chain);
             var seen = new HashSet<Long>();
             seen.add(home.getId());
@@ -104,7 +106,7 @@ public class NearbyCatalog {
         var search = new ProductSearch(q);
         var tasks = new LinkedHashMap<Source, CompletableFuture<Matches>>();
         boolean partial = false, pending = false;
-        for (String chain : store.equals("both") ? List.of("lidl", "mercadona") : List.of(store)) {
+        for (String chain : StoreSelection.localChains(store)) {
             String term = search.nearbyTerm(chain);
             if (term.length() < 3 || term.length() > 100) continue;
             try {

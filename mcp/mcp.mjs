@@ -3,6 +3,10 @@ import { z } from 'zod';
 import { message } from './clients.mjs';
 import { describeCart, transfer } from './transfer.mjs';
 
+const chains = ['mercadona', 'lidl', 'carrefour', 'dia'];
+const selections = chains.reduce((sets, chain) => [...sets, ...sets.map(set => [...set, chain])], [[]])
+  .slice(1).map(set => set.join(',')).map(value => value === 'mercadona,lidl' ? 'both' : value);
+
 export function createServer({ source, shop, previews }, { oauthScopes, advertiseWrite = true, approvalTool, suggestApproval, listChanges, toolError } = {}) {
   const server = new McpServer({ name: 'mercacount', version: '1.0.0' });
   const exporter = transfer(source, shop, Date.now, previews);
@@ -39,13 +43,13 @@ export function createServer({ source, shop, previews }, { oauthScopes, advertis
     { ...listInput, includeScheduled: z.boolean().optional() },
     async ({ listId, includeScheduled }) => ({ listId, items: await source.items(listId, includeScheduled ?? false) }));
   tool('mercacount_comparar_precios',
-    'Compara Mercadona, Lidl y la combinación más barata. standard admite marcas blancas, exact exige el mismo nombre y cheapest prioriza el menor coste equivalente. Importes en céntimos solo para las líneas comparadas. Indica cobertura, pendientes y sucursal de referencia. Para crear una lista optimizada o sustituir productos, muestra reviewUrl para que el usuario revise y confirme en la app. Esta consulta solo lee.',
-    { ...listInput, policy: z.enum(['standard', 'exact', 'cheapest']).default('standard') },
-    ({ listId, policy }) => source.comparison(listId, policy));
+    'Compara de dos a cuatro cadenas y la combinación más barata. Incluye las tiendas de los artículos originales. standard admite marcas blancas, exact exige el mismo nombre y cheapest prioriza el menor coste equivalente. Usa totals por tienda en céntimos con count de líneas. Evita comparar cestas incompletas. originalCents y optimizedCents cubren las líneas con alternativa. Indica pendientes, precios de referencia de Carrefour vía ORDO y si diaPartial es true. Para crear una lista optimizada o sustituir productos, muestra reviewUrl para que el usuario revise y confirme en la app. Esta consulta solo lee.',
+    { ...listInput, stores: z.array(z.enum(chains)).min(2).max(4).optional(), policy: z.enum(['standard', 'exact', 'cheapest']).default('standard') },
+    ({ listId, policy, stores }) => source.comparison(listId, policy, stores));
   const query = z.string().trim().min(1).max(100);
   tool('mercacount_buscar_productos',
-    'Usa store según defaultStore de la lista. Incluye listId para usar la zona de esa lista. Sin listId se usa el perfil. En Lidl indica la tienda de referencia de lidlStore cuando se devuelva. Los resultados con related=true son alternativas. Confirma antes de sustituir un producto. Reutiliza consultas repetidas. Pregunta por formatos ambiguos y restricciones. Nunca deduzcas el contenido del precio.',
-    { listId: listInput.listId.optional(), store: z.enum(['mercadona', 'lidl', 'both']).default('mercadona'), q: z.union([query, z.array(query).min(1).max(5)]).describe('Producto o grupo de hasta cinco consultas'), page: z.int().min(0).max(1000).default(0), size: z.int().min(1).max(20).default(10) },
+    'Usa store según defaultStore de la lista. Incluye listId para usar la zona de esa lista. Sin listId se usa el perfil. En Carrefour (vía ORDO) y Dia los precios online son orientativos. En Lidl indica la tienda de referencia de lidlStore cuando se devuelva. Los resultados con related=true son alternativas. Confirma antes de sustituir un producto. Reutiliza consultas repetidas. Pregunta por formatos ambiguos y restricciones. Nunca deduzcas el contenido del precio.',
+    { listId: listInput.listId.optional(), store: z.enum(selections).default('mercadona'), q: z.union([query, z.array(query).min(1).max(5)]).describe('Producto o grupo de hasta cinco consultas'), page: z.int().min(0).max(1000).default(0), size: z.int().min(1).max(20).default(10) },
     async ({ q, page, size, store, listId }) => {
       if (typeof q === 'string') return source.search(q, page, size, store, listId);
       const results = [];

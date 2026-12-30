@@ -40,6 +40,17 @@ public class WarehouseService {
     }
 
     public Warehouse forPostalCode(String store, String postalCode) {
+        if ("dia".equals(store)) {
+            if (postalCode != null) validate(postalCode);
+            return findOrCreate(store, postalCode == null ? "ES" : postalCode, Warehouse.STATUS_PARTIAL);
+        }
+        if ("carrefour".equals(store)) {
+            var warehouse = findOrCreate(store, "ES");
+            if (warehouse.getLastSyncFinishedAt() == null || (warehouse.getProductCount() == 0
+                    && warehouse.getLastSyncFinishedAt().isBefore(Instant.now().minusSeconds(300))))
+                sync.requestSync(warehouse.getId());
+            return warehouse;
+        }
         if ("lidl".equals(store)) {
             String code = providers.get(store).resolveWarehouse(postalCode).orElseThrow();
             return lidlWarehouse(code);
@@ -54,7 +65,11 @@ public class WarehouseService {
                 .orElseGet(() -> resolveAndStore(provider, store, postalCode));
 
         // Primera vez que alguien usa este almacén: descarga perezosa del catálogo
-        if (warehouse.getLastSyncStatus() == null) {
+        if (warehouse.getLastSyncStatus() == null
+                || (Warehouse.STATUS_RUNNING.equals(warehouse.getLastSyncStatus()) && !sync.isRunning(warehouse.getId()))
+                || (Warehouse.STATUS_FAILED.equals(warehouse.getLastSyncStatus()) && warehouse.getProductCount() == 0
+                    && warehouse.getLastSyncFinishedAt() != null
+                    && warehouse.getLastSyncFinishedAt().isBefore(Instant.now().minusSeconds(60)))) {
             sync.requestSync(warehouse.getId());
         }
         return warehouse;

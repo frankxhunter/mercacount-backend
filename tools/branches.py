@@ -19,9 +19,13 @@ with zipfile.ZipFile(source / 'ES.zip') as archive:
         if fields[9] and fields[10]:
             locations[fields[1]].append((fields[2], float(fields[9]), float(fields[10])))
 
-with (output / 'postal.tsv').open('w') as f:
-    for cp, points in sorted(locations.items()):
-        print(cp, median(p[1] for p in points), median(p[2] for p in points), sep='\t', file=f)
+chain = sys.argv[2] if len(sys.argv) > 2 else 'mercadona'
+if chain not in ('mercadona', 'dia', 'carrefour'):
+    raise ValueError('Unknown chain')
+if chain == 'mercadona':
+    with (output / 'postal.tsv').open('w') as f:
+        for cp, points in sorted(locations.items()):
+            print(cp, median(p[1] for p in points), median(p[2] for p in points), sep='\t', file=f)
 
 zones = shapefile.Reader(str(source / 'cp.shp'))
 codes = [r[1] for r in zones.records()]
@@ -31,6 +35,8 @@ streets = STRtree([LineString([(p['lon'], p['lat']) for p in r['geometry']]) for
 rows = []
 for item in json.loads((source / 'shops').read_text())['elements']:
     t = item['tags']
+    if chain != 'mercadona' and (chain == 'carrefour') != t['name'].lower().startswith('carrefour'):
+        continue
     pos = item.get('center', item)
     lat, lon = pos['lat'], pos['lon']
     point = Point(lon, lat)
@@ -53,9 +59,12 @@ for item in json.loads((source / 'shops').read_text())['elements']:
         if streets.geometries[i].distance(point) < 0.0015:
             address = 'Cerca de ' + roads[i]['tags']['name']
     code = item['type'][0] + str(item['id'])
+    # Keep the saved zone identifier for Dia 8153. See docs/BRANCHES.md.
+    if chain == 'dia' and code == 'n3149672982' and cp == '08204':
+        address, lat, lon = 'Carrer de Fontanella, 51', 41.5291097, 2.1143066
     rows.append((code, cp, city or cp, address or f'{lat:.4f}, {lon:.4f}', lat, lon))
-if len(rows) < 1400:
+if len(rows) < {'mercadona': 1400, 'dia': 1500, 'carrefour': 800}[chain]:
     raise ValueError('Incomplete directory')
-with (output / 'mercadona.tsv').open('w') as f:
+with (output / f'{chain}.tsv').open('w') as f:
     for row in sorted(rows):
         print(*row, sep='\t', file=f)

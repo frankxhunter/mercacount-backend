@@ -81,6 +81,72 @@ class ComparisonServiceTest {
         return "Bearer " + jwt.generateAccessToken((AccountDetails) details.loadUserByUsername(email));
     }
 
+    @Test void comparesReadyStoresWhenAnotherCatalogIsUnavailable() {
+        db.update("insert into warehouses(id,store,code,last_sync_status,product_count,last_sync_finished_at) values(-715,'carrefour','ES','FAILED',0,now())");
+        var report = service.preview(user, -710L, new Options(Policy.standard, Map.of(), List.of("mercadona","lidl","carrefour")));
+        assertEquals(List.of("carrefour"), report.unavailableStores());
+        assertEquals(1, report.compared());
+    }
+
+    @Test void fourChainsComparePerStoreAndCopyTheRequestedAlternative() {
+        db.update("update shopping_lists set default_store='mercadona,lidl,carrefour,dia' where id=-710");
+        db.update("""
+                insert into warehouses(id,store,code,last_sync_status,last_sync_finished_at,product_count)
+                values(-715,'carrefour','ES','OK',now(),1),(-716,'dia','16002','PARTIAL',null,1)
+                """);
+        db.update("""
+                insert into products(id,warehouse_id,external_id,name,search_name,unit_price_cents,last_synced_at)
+                values (71004,-715,'c1','Arroz largo Carrefour 1 kg.','arroz',110,now()),
+                       (71005,-716,'d1','Arroz largo Dia Arrozona 500 g','arroz',50,now())
+                """);
+        var all = service.warehouses(user, -710L);
+        var r = service.compare(user, -710L, all, options);
+        assertEquals(List.of("mercadona","lidl","carrefour","dia"), r.stores());
+        assertEquals(new Total(370,2), r.totals().get("mercadona"));
+        assertEquals(new Total(220,1), r.totals().get("carrefour"));
+        assertEquals(new Total(200,1), r.totals().get("dia"));
+        assertEquals(200, r.optimizedCents());
+        assertEquals(1, r.compared());
+        var rice = r.lines().stream().filter(l -> l.itemId() == 71000L).findFirst().orElseThrow();
+        assertEquals(3, rice.matches().size());
+        assertEquals("dia", rice.match().selected().product().store());
+        assertEquals(4, rice.match().selected().quantity());
+        var manual = new Options(Policy.standard, Map.of(71000L,71004L));
+        assertEquals(220, service.compare(user,-710L,all,manual).optimizedCents());
+        var copy = service.apply(user,-710L,all,new Apply(options, UUID.fromString(r.revision()),Action.carrefour,Set.of()));
+        var optimized = service.apply(user,-710L,all,new Apply(options, UUID.fromString(r.revision()),Action.optimized,Set.of()));
+        em.flush();
+        assertEquals(71004,db.queryForObject("select product_id from items where list_id=?", Integer.class,copy.listId()));
+        assertEquals(4,db.queryForObject("select quantity from items where list_id=? and product_id=71005", Integer.class,optimized.listId()));
+        assertEquals("mercadona,lidl,carrefour,dia",db.queryForObject("select default_store from shopping_lists where id=?",String.class,optimized.listId()));
+        var multiple = new Options(Policy.exact, Map.of(), null,
+                Map.of(71000L, Map.of("carrefour", 71004L, "dia", 71005L, "lidl", 71003L)));
+        var picked = service.compare(user,-710L,all,multiple);
+        var row = picked.lines().stream().filter(l -> l.itemId() == 71000L).findFirst().orElseThrow();
+        assertTrue(row.matches().values().stream().allMatch(m -> m.status().equals("confirmed")));
+        assertEquals(71005L, row.match().selected().product().id());
+        assertThrows(BadRequestException.class, () -> service.compare(user,-710L,all,
+                new Options(Policy.standard, Map.of(), null, Map.of(71000L, Map.of("dia",71004L)))));
+        service.remember(user,-710L,all,new Preference(71000L,71000L,71003L));
+        service.remember(user,-710L,all,new Preference(71000L,71000L,71004L));
+        assertEquals(new Total(320,1), service.compare(user,-710L,all,manual).totals().get("lidl"));
+        service.remember(user,-710L,all,new Preference(71000L,71000L,null,null,"carrefour"));
+        assertEquals(new Total(320,1), service.compare(user,-710L,all,options).totals().get("lidl"));
+        db.update("update products set unit_price_cents=112 where id=71004");
+        assertThrows(BadRequestException.class, () -> service.apply(user,-710L,all,
+                new Apply(options,UUID.fromString(r.revision()),Action.optimized,Set.of())));
+        assertThrows(BadRequestException.class, () -> service.warehouses(user, -710L, List.of("dia","dia")));
+    }
+
+    @Test void searchPricesCoverTheFullListQuantity() throws Exception {
+        var path = "/api/catalog/search?store=lidl&listId=-710&q=arroz&comparisonItemId=71000";
+        mvc.perform(get(path).header("Authorization",bearer(user.getEmail()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.comparisonPrices.71001.quantity").value(4))
+                .andExpect(jsonPath("$.comparisonPrices.71001.totalCents").value(240))
+                .andExpect(jsonPath("$.comparisonPrices.71001.perUnitCents").value(120));
+        mvc.perform(get(path).header("Authorization",bearer("cmp3@example.test"))).andExpect(status().isNotFound());
+    }
+
     @Test void travelZoneSharedOnlyByMembers() throws Exception {
         var token = bearer(user.getEmail());
         var other = bearer("cmp2@example.test");
@@ -91,6 +157,7 @@ class ComparisonServiceTest {
         var branch = new LidlStores.Store("ES0243","Sabadell","08205");
         when(stores.directory()).thenReturn(List.of(branch));
         when(stores.selected("ES0243","08204")).thenReturn(branch);
+        when(stores.forPostalCode("08204")).thenReturn(branch);
         db.update("insert into warehouses(id,store,code,last_sync_status,last_sync_finished_at) values(-714,'lidl','ES0243','OK',now())");
         db.update("update products set warehouse_id=-714 where id=71001");
         String zone = "{\"postalCode\":\"08204\",\"lidlStoreCode\":\"ES0243\"}";

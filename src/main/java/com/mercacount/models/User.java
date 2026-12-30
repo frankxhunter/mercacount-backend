@@ -33,6 +33,12 @@ public class User {
     @Column(length = 21)
     private String mercadonaStoreCode;
     @JsonIgnore
+    @Column(length = 21)
+    private String diaStoreCode;
+    @JsonIgnore
+    @Column(length = 21)
+    private String carrefourStoreCode;
+    @JsonIgnore
     @Column(length = 512)
     private String deviceToken;
 }

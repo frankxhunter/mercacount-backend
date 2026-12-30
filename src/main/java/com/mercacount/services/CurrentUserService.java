@@ -32,7 +32,10 @@ public class CurrentUserService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
     }
 
-    public User updateProfile(User user, String displayName, String postalCode, String lidlStoreCode, String mercadonaStoreCode) {
+    public User updateProfile(User user, String displayName, String postalCode, String lidlStoreCode, String mercadonaStoreCode,
+                              String diaStoreCode, String carrefourStoreCode) {
+        if (diaStoreCode != null && !diaStoreCode.isEmpty()) branches.diaPostal(diaStoreCode);
+        if (carrefourStoreCode != null && !carrefourStoreCode.isEmpty()) branches.carrefourPostal(carrefourStoreCode);
         if (mercadonaStoreCode != null && !mercadonaStoreCode.isEmpty()) {
             warehouseService.forPostalCode(CatalogService.DEFAULT_STORE, branches.mercadonaPostal(mercadonaStoreCode));
         }
@@ -55,6 +58,8 @@ public class CurrentUserService {
         if (mercadonaStoreCode != null) {
             user.setMercadonaStoreCode(mercadonaStoreCode.isEmpty() ? null : mercadonaStoreCode);
         }
+        if (diaStoreCode != null) user.setDiaStoreCode(diaStoreCode.isEmpty() ? null : diaStoreCode);
+        if (carrefourStoreCode != null) user.setCarrefourStoreCode(carrefourStoreCode.isEmpty() ? null : carrefourStoreCode);
         return users.save(user);
     }
 
