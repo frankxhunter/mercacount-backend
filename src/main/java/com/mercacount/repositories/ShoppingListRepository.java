@@ -9,8 +9,8 @@ import java.util.List;
 import java.util.Set;
 
 public interface ShoppingListRepository extends JpaRepository<ShoppingList, Long> {
-    @Query("select count(i) from Item i where i.listId = :id and i.product.warehouse.store <> :store")
-    long incompatibleItems(@Param("id") Long id, @Param("store") String store);
+    @Query("select count(i) from Item i where i.listId = :id and i.product.warehouse.store not in :stores")
+    long incompatibleItems(@Param("id") Long id, @Param("stores") java.util.List<String> stores);
 
     @Query(value = "select id from shopping_lists where id = :id for update", nativeQuery = true)
     Long lockList(@Param("id") Long id);

@@ -129,7 +129,7 @@ Comprobar sesión. Con token válido: `200` con el email como texto. Sin él: `4
 
 ### `GET /api/me` → 200
 ```json
-{ "id": 1, "email": "usuario@example.com", "displayName": null, "postalCode": null, "emailVerified": true, "googleLinked": false, "lidlStoreCode": null, "mercadonaStoreCode": null }
+{ "id": 1, "email": "usuario@example.com", "displayName": null, "postalCode": null, "emailVerified": true, "googleLinked": false, "lidlStoreCode": null, "mercadonaStoreCode": null, "diaStoreCode": null, "carrefourStoreCode": null }
 ```
 
 ### `PATCH /api/me`
@@ -137,6 +137,7 @@ Campos opcionales; los omitidos o `null` no se modifican.
 ```json
 { "displayName": "Frank", "postalCode": "08201" }
 ```
+- `diaStoreCode` y `carrefourStoreCode` admiten códigos de sus respectivos directorios y se borran con la cadena vacía en el perfil. En la zona de la lista se omiten o se envían a null para volver al modo automático. Los códigos desconocidos devuelven 400.
 - `mercadonaStoreCode`: identificador del directorio de Mercadona. Se valida el código postal de la sucursal con la tienda online. Una sucursal desconocida o sin reparto devuelve 400. La cadena vacía recupera la zona del perfil. Es independiente de Lidl.
 - `lidlStoreCode`: código del directorio de Lidl (por ejemplo `ES0243`). Si no existe se devuelve 400. La cadena vacía restablece el modo automático y el perfil devuelve `null`. La elección es personal y se conserva al cambiar de código postal.
 - `displayName`: 1–50 caracteres.
@@ -170,7 +171,7 @@ Aplica la misma regla de salida que `POST /api/lists/{id}/leave`. Las listas com
 
 `ListResponse`:
 ```json
-{ "id": 1, "name": "Casa", "emoji": "🏠", "defaultStore": "mercadona", "createdBy": 1, "createdAt": "2026-11-29T00:08:43.219Z", "memberCount": 2, "zone": { "postalCode": "08204", "lidlStoreCode": null, "mercadonaStoreCode": null } }
+{ "id": 1, "name": "Casa", "emoji": "🏠", "defaultStore": "mercadona", "createdBy": 1, "createdAt": "2026-11-29T00:08:43.219Z", "memberCount": 2, "zone": { "postalCode": "08204", "lidlStoreCode": null, "mercadonaStoreCode": null, "diaStoreCode": null, "carrefourStoreCode": null } }
 ```
 
 | Petición | Detalle |
@@ -182,13 +183,13 @@ Aplica la misma regla de salida que `POST /api/lists/{id}/leave`. Las listas com
 | `PATCH /api/lists/{id}` | Cuerpo con `name`, `defaultStore` y/o `emoji` (opcionales; 1–60 y 1–30; en blanco → `400`). Cualquier miembro puede. Devuelve `ListResponse` |
 | `DELETE /api/lists/{id}` | `204`. Solo el creador; otro miembro recibe `403` `Only the creator can delete the list` |
 
-Cada lista guarda su propia zona compartida. Por ejemplo, `{"zone":{"postalCode":"08204","lidlStoreCode":"ES0243","mercadonaStoreCode":null}}`. El código es una cadena de cinco cifras con provincia de 01 a 52. Los identificadores son opcionales y se validan en los directorios. La cobertura comercial se comprueba al consultar el catálogo.
+Cada lista guarda su propia zona compartida. Por ejemplo, `{"zone":{"postalCode":"08204","lidlStoreCode":"ES0243","mercadonaStoreCode":null,"diaStoreCode":null,"carrefourStoreCode":null}}`. El código es una cadena de cinco cifras con provincia de 01 a 52. Los identificadores son opcionales y se validan en los directorios. La cobertura comercial se comprueba al consultar el catálogo.
 
 En `POST /api/lists`, si se omite `zone`, se guarda el código postal del perfil del creador y las sucursales se eligen automáticamente; sin código postal en el perfil se devuelve `400`. En `PATCH /api/lists/{id}`, el objeto `zone` reemplaza la zona completa, las sucursales omitidas se eligen automáticamente con ese código y omitir `zone` o enviar null conserva el valor actual. El código postal no puede quedar vacío: `{"zone":{"postalCode":""}}` devuelve `400`. La migración V19 copia la zona del perfil del creador en las listas anteriores sin zona; las que siguen sin zona mantienen el perfil como respaldo hasta editarlas. El evento `appearance` avisa de cambios en la zona y las tiendas.
 
 Si se omite `emoji` al crear la lista, el servidor elige un emoji libre entre los que mejor coinciden con el nombre. Si no queda ninguna coincidencia libre, elige otro de la selección, dando preferencia a 🛒, 🧺 y 📝. Se consideran las listas de las que la persona es miembro. Si ya usa todos los emojis, la API devuelve `"emoji": null`. Una elección manual puede repetir el emoji de otra lista. En `PATCH`, omitirlo o enviarlo como `null` conserva el valor actual. V15 asigna un emoji a las listas anteriores que carecen de uno cuando queda una opción libre para sus miembros. El selector acepta 🛒 🧺 🏠 👪 🪴 🎒 📝 ☕ 🍞 🥛 🍎 🥦 🥗 🍕 🍝 🍷 🔥 🎂 🎉 🎁 🎄 🏕️ ⛰️ 🏖️ 🧳 ✈️ 🐾 🍼 🧽 💊. Los valores fuera de esta selección reciben `400`.
 
-`defaultStore` admite `mercadona` (por defecto), `lidl` o `both`. La API rechaza con `400` añadir un artículo de otra tienda o limitar una lista que contiene artículos incompatibles, también si están programados. Cada línea del historial conserva su `store`. La exportación a Mercadona solo incluye sus artículos activos.
+`defaultStore` admite una o varias cadenas separadas por comas. El orden de respuesta es `mercadona,lidl,carrefour,dia`. El valor por defecto es `mercadona` y la pareja Mercadona y Lidl se sigue devolviendo como `both`. La API rechaza con `400` añadir un artículo de otra tienda o limitar una lista que contiene artículos incompatibles, también si están programados. Cada línea del historial conserva su `store`. La exportación a Mercadona solo incluye sus artículos activos.
 
 ## 6. Miembros
 
@@ -203,7 +204,7 @@ Todos los miembros ven el email de los demás. Usa `displayName ?? email` para m
 
 ### Comparar productos de una lista
 
-Todas las operaciones de `/api/lists/{id}/comparison` requieren sesión y membresía (404 si falta). Se utiliza la zona compartida de la lista; en listas antiguas sin zona se usa el perfil. Una copia conserva la zona propia de la lista de origen. Si un catálogo está preparándose se devuelve 503. Se comparan artículos activos, sin activar los programados ni cambiar la selección de tiendas de la lista.
+Todas las operaciones de `/api/lists/{id}/comparison` requieren sesión y membresía (404 si falta). Se utiliza la zona compartida de la lista; en listas antiguas sin zona se usa el perfil. Una copia conserva la zona propia de la lista de origen. Si falta un catálogo de origen o quedan menos de dos cadenas disponibles, se devuelve 503 con los nombres de las cadenas pendientes. En los demás casos, el informe indica las cadenas omitidas en `unavailableStores` y calcula los totales solo para las disponibles. Se comparan artículos activos, sin activar los programados ni cambiar la selección de tiendas de la lista.
 
 | Método y sufijo | Cuerpo o parámetros | Resultado |
 | --- | --- | --- |
@@ -212,13 +213,15 @@ Todas las operaciones de `/api/lists/{id}/comparison` requieren sesión y membre
 | `PUT /preference` | `{"itemId":42,"sourceId":12,"targetId":81}` | 204. Guarda la elección privada por producto y sucursal de destino. Cero excluye y null olvida |
 | `POST /apply` | `{"options":{"policy":"standard","choices":{}},"revision":"<uuid>","action":"replace","selected":[42]}` | `{"listId":1,"count":1}` con la lista resultante y el número de líneas incluidas |
 
-`standard` da prioridad al mismo nombre y admite marcas blancas y pares revisados. `exact` exige el mismo nombre normalizado para la selección automática. `cheapest` minimiza el precio de los envases completos entre equivalentes fiables. Las elecciones explícitas de `choices` prevalecen para esa comparación y el valor 0 descarta la línea. Las preferencias personales prevalecen sobre los pares revisados salvo en el modo exacto, que solo respeta las exclusiones guardadas.
+`standard` da prioridad al mismo nombre y admite marcas blancas y pares revisados. `exact` exige el mismo nombre normalizado para la selección automática. `cheapest` minimiza el precio de los envases completos entre equivalentes fiables. Las elecciones explícitas de `choices` prevalecen para esa comparación y el valor 0 descarta la línea. Para elegir por destino, envía `"storeChoices":{"42":{"dia":81,"lidl":93}}` en las opciones de vista previa y confirmación, sin incluir esa misma línea en `choices`. El valor 0 excluye solo ese destino. Se conserva la elección de las demás tiendas y se compara con la alternativa aceptada más barata. En `PUT /preference`, el campo opcional `destination` limita la elección, exclusión u olvido a esa cadena. Las preferencias personales prevalecen sobre los pares revisados salvo en el modo exacto, que solo respeta las exclusiones guardadas.
 
-El informe contiene `revision`, `name`, `memberCount`, `lidlStore`, `compared`, `lines` y cuatro totales en céntimos sobre el mismo subconjunto de líneas, sin envío. `originalCents` usa los productos de partida, `mercadonaCents` y `lidlCents` una sola tienda y `optimizedCents` la opción más barata de cada pareja. Un empate conserva el original. Si `compared` vale cero, los importes carecen de valor estimativo.
+El parámetro opcional `stores` selecciona de dos a cuatro cadenas distintas, incluidas todas las que tengan artículos activos. En GET se admite `?stores=carrefour,dia`. En JSON se envía un array de identificadores en la vista previa y la preferencia, y dentro de `options` al confirmar. Por defecto se comparan las tiendas de la lista. Para una lista de una sola cadena se mantienen Mercadona y Lidl si pertenece a esa pareja, y se usan las cuatro si es de Carrefour o Dia.
 
-Cada línea tiene `itemId`, `remembered`, `original` y `match` con `status`, `selected` y hasta cuatro `alternatives`. Cada oferta contiene `product`, `size` (cantidad `amount` en `unit` kg, l o ud, o null), `quantity` en envases, `totalCents` y `perUnitCents`. Solo se suman `same`, `equivalent` y `confirmed`. En `review`, `excluded`, `missing`, `unknownSize` o `unavailable` falta una elección válida. La búsqueda manual usa `GET /api/catalog/search` restringida a la tienda opuesta. Las restricciones explícitas y las unidades incompatibles impiden la elección.
+El informe incluye `revision`, `name`, `memberCount`, `lidlStore` (null sin Lidl), `stores`, `compared`, `lines` y `totals`. Cada entrada de `totals` contiene `cents` sin envío y `count` de artículos cubiertos. Si una tienda cubre menos líneas que el total, o si `diaPartial` indica una consulta incompleta, evita declarar una cesta ganadora. `originalCents` y `optimizedCents` se calculan sobre las líneas con alternativa aceptada. La optimización conserva el original en caso de empate. Los campos históricos `mercadonaCents` y `lidlCents` se limitan a las líneas con precio en ambas.
 
-Para confirmar se repiten las opciones y la revisión mostradas. `replace` requiere los identificadores seleccionados, conserva las recurrencias y amplía la lista a `both` cuando procede. Con `selected: []`, las acciones `mercadona`, `lidl` y `optimized` crean una lista con los mismos miembros. Una copia de una sola tienda omite lo que no se puede trasladar. La optimizada conserva los originales pendientes. Ninguna copia incluye artículos sin precio vigente en la zona. Un cambio en la revisión o una alternativa incompatible produce 400 y cancela la operación completa.
+Cada línea tiene `itemId`, `remembered`, `original` y `matches` por tienda de destino con `status`, `selected` y hasta cuatro `alternatives` por cadena. `match` reúne las alternativas y selecciona la más barata de las aceptadas, salvo elección explícita. Cada oferta contiene `product`, `size` (cantidad `amount` en `unit` kg, l o ud, o null), `quantity` en envases, `totalCents` y `perUnitCents`. Solo se suman `same`, `equivalent` y `confirmed`. En `review`, `excluded`, `missing`, `unknownSize` o `unavailable` falta una elección válida. La búsqueda manual usa `GET /api/catalog/search` restringida a las tiendas de destino. Con `comparisonItemId` y `listId`, la búsqueda devuelve `comparisonPrices` por producto de la página para la cantidad de la línea activa. Cada valor contiene `size`, `quantity` en envases completos, `totalCents` y `perUnitCents` redondeado. Un resultado sin entrada en el mapa no es comparable. Se omiten los favoritos cercanos en esta consulta. Las restricciones explícitas y las unidades incompatibles impiden la elección.
+
+Para confirmar se repiten las opciones y la revisión mostradas. `replace` requiere los identificadores seleccionados, conserva las recurrencias y añade las tiendas necesarias sin eliminar las anteriores. Con `selected: []`, las acciones `mercadona`, `lidl`, `carrefour`, `dia` y `optimized` crean una lista con los mismos miembros. Una copia de una sola tienda omite lo que no se puede trasladar. La optimizada conserva los originales pendientes. Ninguna copia incluye artículos sin precio vigente en la zona. Un cambio en la revisión o una alternativa incompatible produce 400 y cancela la operación completa.
 
 ## 7. Invitaciones
 
@@ -241,9 +244,9 @@ Para confirmar se repiten las opciones y la revisión mostradas. `replace` requi
 
 ## 8. Catálogo (`/api/catalog`)
 
-La búsqueda acepta `store=mercadona` (por defecto), `store=lidl` o `store=both`. En listas mixtas se puede filtrar por una tienda. Los resultados se ordenan y paginan en conjunto.
+La búsqueda admite las mismas combinaciones que `defaultStore`, por ejemplo `store=carrefour,dia`. En listas mixtas se puede filtrar por una tienda. Los resultados se ordenan y paginan en conjunto.
 
-`GET /api/catalog/branches?store=mercadona` o `store=lidl` requiere sesión. Devuelve `automatic` (código de referencia automática o null) y `branches` con `code`, `name`, `locality`, `address`, `postalCode` y `distanceKm` (aproximada, null sin coordenadas). Se ordenan por distancia a la zona del perfil. La selección manual de cada cadena tiene prioridad.
+`GET /api/catalog/branches?store=mercadona` requiere sesión y también admite `lidl`, `carrefour` o `dia`. Devuelve `automatic` (código de referencia automática o null) y `branches` con `code`, `name`, `locality`, `address`, `postalCode` y `distanceKm` (aproximada, null sin coordenadas). Se ordenan por distancia al centro de `postalCode` o al del perfil si se omite. La referencia automática prioriza el mismo código postal y, si falta, la sucursal más cercana con coordenadas. Esta sugerencia no cambia la zona de reparto. La selección manual de cada cadena tiene prioridad.
 
 En `/api/catalog/branches` el parámetro opcional `postalCode` permite previsualizar las tiendas de otra zona sin guardarla. En `/api/catalog/search` y `/api/catalog/products/{id}` pasa `listId` para usar la zona de la lista. Un usuario ajeno recibe 404. Sin ese parámetro se usa el perfil. Al añadir a una lista se verifica el almacén del producto en su zona. Los artículos previos y los pedidos conservan sus referencias.
 
@@ -252,6 +255,10 @@ En Mercadona se sugiere la primera sucursal del mismo código postal por distanc
 `GET /api/catalog/lidl-stores` requiere sesión y devuelve el directorio de Lidl Plus como una lista de objetos con `code`, `name`, `locality`, `address` y `postalCode`. Si el directorio no está disponible y no hay copia en memoria, devuelve una lista vacía.
 
 Lidl usa la sucursal elegida en la zona de compra. En modo automático elige entre las tiendas del mismo código postal. Solo si no hay coincidencias busca en el resto del directorio. En ambos casos ordena por distancia al centro postal y desempata por identificador. Solo sin coordenadas postales ni coincidencia se usa Cuenca (ES0573) como referencia. El resultado devuelve el nombre de la tienda en `lidlStore`. Es una referencia de precios y existencias de la última consulta. No garantiza disponibilidad en otra sucursal.
+
+Carrefour usa el catálogo español de [ORDO](https://www.ordomarket.es/). Dia consulta el buscador online al pedir la primera página con entre 3 y 100 caracteres de texto y guarda los resultados durante 24 horas. En Carrefour la tienda elegida sirve de referencia geográfica y los precios son nacionales. Dia consulta el código postal de la sucursal o, en automático, el de la zona. Si Dia devuelve otro código, se descarta la respuesta. En una consulta exclusiva devuelve 400 y en una mixta se indica `diaWarning=NO_DELIVERY`. Una consulta temporalmente fallida con resultados parciales devuelve `diaWarning=UNAVAILABLE`. La ampliación por cercanía sigue disponible para Mercadona y Lidl.
+
+`GET /api/catalog/images?ids=1,2` requiere sesión y admite entre 1 y 20 identificadores positivos de productos. Devuelve un objeto indexado por ID con las miniaturas JPEG disponibles como URL de datos. Solo se consultan imágenes de Carrefour y Dia ya asociadas a productos.
 
 El catálogo de Lidl se carga por tienda desde el buscador de Lidl Plus. Se consultan familias de productos y las marcas descubiertas, se fusionan por identificador y se comprueba la imagen oficial. Solo se importan fichas con precio positivo, imagen real y existencias disponibles o bajas. Se guarda el precio del envase y, cuando existe, el precio de referencia. El servicio limita cada consulta a 40 resultados. Para completar referencias que faltan, se consulta también el término solicitado en la primera página cuando no hay coincidencias de Lidl (3–100 caracteres). No se envían tu identidad, tus listas ni el código postal a ese buscador.
 
@@ -357,7 +364,7 @@ Pasa un recurrente programado a la lista ahora.
 ```json
 { "paidBy": 3, "shippingCents": 250, "lines": [{ "itemId": 1, "quantity": 2 }] }
 ```
-El backend recalcula precios. Para líneas de Lidl se admite `unitPriceCents` positivo por unidad en el cuerpo de cada línea. Es obligatorio si no hay precio vigente y solo se aplica al pedido. Las líneas puntuales se borran de la lista; las recurrentes se reprograman desde ahora.
+El backend recalcula precios. Para líneas de Lidl, Carrefour y Dia se admite `unitPriceCents` positivo por unidad en el cuerpo de cada línea. Es obligatorio si no hay precio vigente y solo se aplica al pedido. Las líneas puntuales se borran de la lista; las recurrentes se reprograman desde ahora.
 
 ### `GET /api/lists/{id}/balances` → 200
 ```json
@@ -386,8 +393,8 @@ export interface AuthResponse {
   token: string; refreshToken: string; tokenType: 'Bearer';
   expiresInMs: number; refreshExpiresInMs: number; email: string;
 }
-export interface Me { id: number; email: string; displayName: string | null; postalCode: string | null; lidlStoreCode: string | null; mercadonaStoreCode: string | null; emailVerified: boolean; }
-export interface ShoppingZone { postalCode: string; lidlStoreCode?: string | null; mercadonaStoreCode?: string | null; }
+export interface Me { id: number; email: string; displayName: string | null; postalCode: string | null; lidlStoreCode: string | null; mercadonaStoreCode: string | null; diaStoreCode: string | null; carrefourStoreCode: string | null; emailVerified: boolean; }
+export interface ShoppingZone { postalCode: string; lidlStoreCode?: string | null; mercadonaStoreCode?: string | null; diaStoreCode?: string | null; carrefourStoreCode?: string | null; }
 export interface ShoppingList { id: number; name: string; emoji: string | null; defaultStore: string; createdBy: number; createdAt: string; memberCount: number; zone: ShoppingZone | null; }
 export interface Member { userId: number; email: string; displayName: string | null; joinedAt: string; }
 export interface Invitation { id: number; code: string; link: string; expiresAt: string; revoked: boolean; }

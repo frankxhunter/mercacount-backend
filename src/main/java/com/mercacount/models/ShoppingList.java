@@ -30,7 +30,7 @@ public class ShoppingList {
     private ShoppingZone zone;
 
     public boolean accepts(String store) {
-        return "both".equals(defaultStore) || defaultStore.equals(store);
+        return StoreSelection.parse(defaultStore).contains(store);
     }
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)

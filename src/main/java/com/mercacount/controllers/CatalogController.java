@@ -1,5 +1,7 @@
 package com.mercacount.controllers;
 
+import com.mercacount.models.StoreSelection;
+
 import com.mercacount.services.ShoppingListService;
 import com.mercacount.models.ShoppingZone;
 import com.mercacount.catalog.BranchDirectory;
@@ -8,6 +10,8 @@ import com.mercacount.catalog.LidlStores.Store;
 import com.mercacount.dto.CatalogDtos.ProductPage;
 import com.mercacount.dto.CatalogDtos.ProductResponse;
 import com.mercacount.services.CatalogService;
+import com.mercacount.services.ComparisonService;
+import com.mercacount.exceptions.BadRequestException;
 import com.mercacount.services.NearbyCatalog;
 import com.mercacount.services.CurrentUserService;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +28,7 @@ public class CatalogController {
     private final ShoppingListService lists;
     private final CurrentUserService currentUser;
     private final CatalogService catalog;
+    private final ComparisonService comparisons;
     private final NearbyCatalog nearby;
     private final LidlStores lidlStores;
 
@@ -32,7 +37,7 @@ public class CatalogController {
                                         @RequestParam String q, @RequestParam String store) {
         var user = currentUser.get(principal);
         var list = lists.requireMembership(listId, user);
-        if (!list.accepts(store))
+        if (!StoreSelection.parse(store).stream().allMatch(list::accepts))
             throw new com.mercacount.exceptions.BadRequestException("Store not allowed in this list");
         return nearby.search(ShoppingZone.resolve(user, list), store, q, user.getId());
     }
@@ -52,6 +57,7 @@ public class CatalogController {
     @GetMapping("/search")
     public ProductPage search(Principal principal,
                               @RequestParam(required = false) Long listId,
+                              @RequestParam(required = false) Long comparisonItemId,
                               @RequestParam(required = false) String q,
                               @RequestParam(defaultValue = "mercadona") String store,
                               @RequestParam(defaultValue = "false") boolean suggestions,
@@ -59,16 +65,19 @@ public class CatalogController {
                               @RequestParam(defaultValue = "20") int size) {
         var user = currentUser.get(principal);
         var zone = ShoppingZone.resolve(user, listId == null ? null : lists.requireMembership(listId, user));
-        var results = catalog.search(user, q, page, size, store, suggestions, zone);
+        if (comparisonItemId != null && listId == null) throw new BadRequestException("Missing list");
+        var results = catalog.searchPage(user, q, page, size, store, suggestions, zone);
         String label = null;
-        if (!"mercadona".equalsIgnoreCase(store.trim())) {
+        if (StoreSelection.parse(store).contains("lidl")) {
             var branch = lidlStores.selected(zone.lidlStoreCode(), zone.postalCode());
             label = branch.label(zone.postalCode(), zone.lidlStoreCode());
         }
-        var favorites = listId != null && page == 0
+        var favorites = comparisonItemId == null && listId != null && page == 0
                 ? nearby.favorites(zone, store, q, user.getId())
                 : java.util.List.<com.mercacount.dto.CatalogDtos.NearbyOffer>of();
-        return ProductPage.from(results, label, favorites);
+        var prices = comparisonItemId == null ? null
+                : comparisons.searchPrices(user, listId, comparisonItemId, results.results().getContent());
+        return ProductPage.from(results.results(), label, favorites, results.diaWarning(), prices);
     }
 
     @GetMapping("/products/{id}")

@@ -146,21 +146,24 @@ export function mercacount(env, fetchFn = fetch, store) {
   return {
     origin,
     lists: async () => listsSchema.parse(await get('/lists')),
-    async comparison(listId, policy) {
+    async comparison(listId, policy, stores) {
+      const params = new URLSearchParams({ policy, ...(stores && { stores: stores.join(',') }) });
       const offer = z.object({
         product: z.object({ id: positiveInt, store: text, name: text, packaging: text.nullish() }),
         quantity: positiveInt, totalCents: z.int().nonnegative(), perUnitCents: z.int().nonnegative(),
         size: z.object({ amount: z.number(), unit: text }).nullable(),
       });
       const report = z.object({
-        name: text, lidlStore: text, compared: z.int().nonnegative(), originalCents: z.int().nonnegative(),
+        stores: z.array(text).optional(), unavailableStores: z.array(text).optional(), diaPartial: z.boolean().optional(),
+        totals: z.record(text, z.object({ cents: z.int().nonnegative(), count: z.int().nonnegative() })).optional(),
+        name: text, lidlStore: text.nullish(), compared: z.int().nonnegative(), originalCents: z.int().nonnegative(),
         mercadonaCents: z.int().nonnegative(), lidlCents: z.int().nonnegative(), optimizedCents: z.int().nonnegative(),
-        lines: z.array(z.object({ itemId: positiveInt, original: offer, match: z.object({ status: text, selected: offer.nullable() }) })),
-      }).parse(await get('/lists/' + positiveInt.parse(listId) + '/comparison?' + new URLSearchParams({ policy })));
+        lines: z.array(z.object({ itemId: positiveInt, original: offer, matches: z.record(text, z.object({ status: text, selected: offer.nullable() })).optional(), match: z.object({ status: text, selected: offer.nullable() }) })),
+      }).parse(await get('/lists/' + positiveInt.parse(listId) + '/comparison?' + params));
       return { ...report, listId, policy, pending: report.lines.length - report.compared,
-        reviewUrl: 'https://www.mercacount.app/lists/' + listId + '/comparison?' + new URLSearchParams({ policy }),
-        lines: report.lines.map(({ itemId, original, match: { selected, status } }) => ({
-          itemId, original, selected, status,
+        reviewUrl: 'https://www.mercacount.app/lists/' + listId + '/comparison?' + params,
+        lines: report.lines.map(({ itemId, original, matches, match: { selected, status } }) => ({
+          itemId, original, selected, status, ...(matches && { matches }),
           cheapestStore: !selected ? null : (selected.totalCents < original.totalCents ? selected : original).product.store,
         })) };
     },
@@ -172,6 +175,7 @@ export function mercacount(env, fetchFn = fetch, store) {
           referencePriceCents: z.int().nullish(), referenceFormat: text.nullish(), related: z.boolean().optional(),
         })).parse(data.items);
         return { page, size, total: z.int().nonnegative().parse(data.total),
+          ...(data.diaWarning ? { diaWarning: text.parse(data.diaWarning) } : {}),
           ...(data.lidlStore ? { lidlStore: text.parse(data.lidlStore) } : {}),
           items: items.map(({ id, ...product }) => ({ productId: id, ...product })) };
       } catch (error) {

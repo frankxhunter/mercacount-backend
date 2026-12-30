@@ -42,7 +42,8 @@ public class MeController {
     @PatchMapping
     public MeResponse update(Principal principal, @RequestBody @Valid UpdateMeRequest body) {
         var user = currentUser.get(principal);
-        return MeResponse.from(currentUser.updateProfile(user, body.displayName(), body.postalCode(), body.lidlStoreCode(), body.mercadonaStoreCode()));
+        return MeResponse.from(currentUser.updateProfile(user, body.displayName(), body.postalCode(), body.lidlStoreCode(), body.mercadonaStoreCode(),
+                body.diaStoreCode(), body.carrefourStoreCode()));
     }
 
     @PostMapping("/google")

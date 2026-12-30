@@ -9,20 +9,33 @@ import java.util.regex.Pattern;
 /** Quantities in kg, litres or individual pieces. Never infer weight from price alone. */
 public record PackSize(BigDecimal amount, String unit) {
     private static final Pattern SIZE = Pattern.compile(
-            "(?<![\\d.,])(?:(\\d+)\\s*[x×]\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(kg|g|ml|cl|l|ud[s]?|unidades|stk)\\b");
+            "(?<![\\d.,])(?:(\\d+)\\s*[x×]\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(kg|gr?|ml|cl|l|litros?|ud[s]?|unidades|stk)\\b");
+
+    private static final Pattern MULTIPACK = Pattern.compile(
+            "\\bpack (?:de )?(\\d+) (?:briks?|bricks?|botellas?|latas?|unidades) de (?=\\d)");
+
+    private static String normalizePack(String name) {
+        return MULTIPACK.matcher(name).replaceAll("$1 x ");
+    }
+
+    static String withoutSize(String name) {
+        return SIZE.matcher(normalizePack(name)).replaceAll(" ").replaceAll("[.,]+$", "").strip();
+    }
 
     public static PackSize parse(ProductResponse product) {
         String label = TextNormalizer.normalize(product.packaging());
+        if (label.isBlank() && ("dia".equals(product.store()) || "carrefour".equals(product.store())))
+            label = normalizePack(TextNormalizer.normalize(product.name()));
         var m = SIZE.matcher(label);
         if (!m.find() || label.matches(".*(aprox|granel|variable|[0-9]\\s*[-–/]\\s*[0-9]).*")) return null;
         BigDecimal value = new BigDecimal(m.group(2).replace(',', '.'));
         String unit = switch (m.group(3)) {
-            case "kg", "g" -> "kg";
-            case "l", "cl", "ml" -> "l";
+            case "kg", "g", "gr" -> "kg";
+            case "l", "cl", "ml", "litro", "litros" -> "l";
             default -> "ud";
         };
         value = value.movePointLeft(switch (m.group(3)) {
-            case "g", "ml" -> 3;
+            case "g", "gr", "ml" -> 3;
             case "cl" -> 2;
             default -> 0;
         });

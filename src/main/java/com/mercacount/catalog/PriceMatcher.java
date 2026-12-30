@@ -18,7 +18,7 @@ public final class PriceMatcher {
         }
     }
 
-    private static final Pattern PRIVATE = Pattern.compile("\\b(hacendado|bosque verde|deliplus|compy|milbona|naturis|"
+    private static final Pattern PRIVATE = Pattern.compile("\\b(carrefour(?: classic[oas]*| extra)?|dia(?: arrozona| lactea| al diante| vegecampo| al punto)?|hacendado|bosque verde|deliplus|compy|milbona|naturis|"
             + "campo largo|golden sun|oli ?sone|nixe|solevita|combino|baresa|roncero|maribel|cien|formil|freeway|fin carre|"
             + "alesto|crownfield|bellarom|realvalle|chef select|dulano|vitasia|freshona|saskia|pilos|kania|"
             + "belbake|tastino|ocean sea|sondey|vemondo|w5|la cestera|argus|floralys|trattoria alfredo)\\b");
@@ -27,9 +27,25 @@ public final class PriceMatcher {
     private static final Set<String> IGNORED = Set.of("para","sin","con","del","por","una","extra","fresco","natural","integral","sabor");
     private record Ranked(Offer offer, String status, double score) {}
 
+    private static final Pattern CONTAINER = Pattern.compile("\\b(?:briks?|bricks?|botellas?|pack|latas?|bolsas?|tarros?)\\b");
+    private static String genericName(String name) {
+        String unbranded = PRIVATE.matcher(name).replaceAll(" ");
+        return CONTAINER.matcher(unbranded).replaceAll(" ").replaceAll("[´’]+", "")
+                .replaceAll("\\s+", " ").strip();
+    }
+
+    public static String lookupTerm(String productName) {
+        String generic = genericName(PackSize.withoutSize(TextNormalizer.normalize(productName)));
+        return Arrays.stream(generic.split("[^a-z0-9]+")).filter(t -> t.length() > 1)
+                .limit(4).collect(java.util.stream.Collectors.joining(" "));
+    }
+
     public static Entry describe(ProductResponse product) {
         String name = TextNormalizer.normalize(product.name()).replace('-', ' ');
-        String generic = PRIVATE.matcher(name).replaceAll("").replaceAll("\\s+", " ").trim()
+        PackSize size = PackSize.parse(product);
+        if (size != null && ("dia".equals(product.store()) || "carrefour".equals(product.store())))
+            name = PackSize.withoutSize(name);
+        String generic = genericName(name)
                 .replaceFirst("^huevos (grandes|medianos) ", "huevos ")
                 .replaceFirst("^sin lactosa (entera|desnatada|semidesnatada)$", "leche $1 sin lactosa")
                 .replaceFirst("^garbanzos$", "garbanzo")
@@ -42,7 +58,7 @@ public final class PriceMatcher {
         Set<String> restrictions = new HashSet<>();
         var matcher = RESTRICTIONS.matcher(name + " " + TextNormalizer.normalize(product.packaging()));
         while (matcher.find()) restrictions.add(matcher.group());
-        return new Entry(product, PackSize.parse(product), name, generic, tokens, restrictions);
+        return new Entry(product, size, name, generic, tokens, restrictions);
     }
 
     public static Offer convert(Entry from, int quantity, Entry to) {

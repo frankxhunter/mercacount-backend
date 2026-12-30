@@ -13,6 +13,30 @@ class PriceMatcherTest {
                 id == 1 ? "mercadona" : "lidl"));
     }
 
+    @Test void onlineCatalogSizesComeFromProductNamesAndPreserveRestrictions() {
+        var milk = describe(new ProductResponse(3L,"a","Leche entera Dia Láctea pack 6 x 1 L",null,null,
+                570,95,"l",null,"dia"));
+        var single = describe(new ProductResponse(4L,"b","Leche entera Carrefour brik 1 l.",null,null,
+                96,96,"l",null,"carrefour"));
+        var pack = describe(new ProductResponse(5L,"c","Leche entera Carrefour pack de 6 briks de 200 ml.",null,null,
+                171,143,"l",null,"carrefour"));
+        assertEquals(6, match(milk,1,List.of(single),Policy.standard,n -> 0,null,null).selected().quantity());
+        assertEquals(5, convert(milk,1,pack).quantity());
+        assertNull(match(milk,1,List.of(single),Policy.exact,n -> 1,null,null).selected());
+        assertEquals("leche entera", lookupTerm("Leche entera Carrefour brik 1 l."));
+        assertNull(convert(milk,1,product(2,"Leche entera sin lactosa","1 L",70)));
+    }
+
+    @Test void twoDozensFromCarrefourUseTheCountInTheName() {
+        var source = product(1, "Huevos", "Paquete 24 ud", 525);
+        var dozen = describe(new ProductResponse(3L,"a","Huevos camperos El Mercado 12 ud.",null,null,
+                334,null,null,null,"carrefour"));
+        var price = convert(source, 1, dozen);
+        assertEquals(2, price.quantity());
+        assertEquals(668, price.totalCents());
+        assertEquals(28, price.perUnitCents());
+    }
+
     @Test void packAlreadyContainsTotalVolume() {
         var milk = describe(new ProductResponse(1L,"a","Leche entera Hacendado","Pack-6 6 x 6 l",null,
                 576,96,"L",null,"mercadona"));

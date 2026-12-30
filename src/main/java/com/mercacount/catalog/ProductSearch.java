@@ -17,7 +17,7 @@ public final class ProductSearch {
                     + AMOUNT + NOT_SIZE);
     private static final Pattern SIZE = Pattern.compile("\\b(\\d{1,6}(?:[.,]\\d+)?)\\s*(kg|kilos?|kilogramos?|g|gr|gramos?|ml|cl|l|litros?|uds?|unidades?)\\b");
     private static final Pattern CHEAP = Pattern.compile("\\b(?:mas )?(?:barat[oa]s?|economic[oa]s?)\\b");
-    private static final Pattern STORE = Pattern.compile("\\b(lidl|mercadona)\\b");
+    private static final Pattern STORE = Pattern.compile("\\b(lidl|mercadona|carrefour|dia)\\b");
     private static final Pattern WORDS = Pattern.compile("[^a-z0-9]+");
     private static final Set<String> STOP = Set.of("de","del","al","la","el","los","las","para","un","una","en","con","y");
     private static final Map<String,String> ALIAS = Map.ofEntries(
@@ -89,6 +89,10 @@ public final class ProductSearch {
 
     private static int cents(String amount) {
         return new BigDecimal(amount.replace(',', '.')).movePointRight(2).intValueExact();
+    }
+
+    public String diaTerm() {
+        return store == null || "dia".equals(store) ? phrase : "";
     }
 
     public String lookupTerm() {

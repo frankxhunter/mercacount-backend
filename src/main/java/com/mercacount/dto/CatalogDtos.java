@@ -4,6 +4,8 @@ import com.mercacount.models.Product;
 import org.springframework.data.domain.Page;
 
 import java.util.List;
+import java.util.Map;
+import com.mercacount.catalog.PackSize;
 
 public final class CatalogDtos {
     private CatalogDtos() {
@@ -30,10 +32,14 @@ public final class CatalogDtos {
 
     public record NearbyOffer(SearchResult product, String nearbyCode, String nearbyName, double distanceKm) {}
 
-    public record ProductPage(List<SearchResult> items, int page, int size, long total, String lidlStore, List<NearbyOffer> nearbyFavorites) {
-        public static ProductPage from(Page<SearchResult> page, String lidlStore, List<NearbyOffer> favorites) {
+    public record ComparisonPrice(PackSize size, int quantity, long totalCents, int perUnitCents) {}
+
+    public record ProductPage(List<SearchResult> items, int page, int size, long total, String lidlStore, List<NearbyOffer> nearbyFavorites, String diaWarning,
+                              @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                              Map<Long, ComparisonPrice> comparisonPrices) {
+        public static ProductPage from(Page<SearchResult> page, String lidlStore, List<NearbyOffer> favorites, String diaWarning, Map<Long, ComparisonPrice> prices) {
             return new ProductPage(page.getContent(),
-                    page.getNumber(), page.getSize(), page.getTotalElements(), lidlStore, favorites);
+                    page.getNumber(), page.getSize(), page.getTotalElements(), lidlStore, favorites, diaWarning, prices);
         }
     }
 }

@@ -34,3 +34,9 @@ Guarda las respuestas reales en `src/test/resources/` y úsalas en `MercadonaPro
 
 Aviso: un código de almacén que no existe NO da error, devuelve el catálogo de Valencia. Por eso solo se usan
 códigos devueltos por `change-pc`, nunca escritos por el usuario.
+
+## Carrefour y Dia
+
+Carrefour usa el catálogo de referencia de [ORDO](https://www.ordomarket.es/). La importación comprueba la versión de los precios y los recuentos antes de escribir en PostgreSQL. El [aviso legal de ORDO](https://www.ordomarket.es/aviso-legal) pide evitar la sobrecarga automatizada y atribuye los datos e imágenes a sus respectivos titulares. La licencia ODbL que menciona corresponde a Open Food Facts. No se encontró una licencia específica para reutilizar el catálogo de precios.
+
+Para Dia hace falta `curl` en el PATH del backend, incluido en la imagen Temurin Jammy actual. Se prepara una sesión anónima temporal con el código postal de reparto y se envía el término por HTTPS. Si la tienda devuelve otra zona, se descartan sus precios. El comparador usa los nombres del catálogo sin enviar nombres de listas ni datos de los miembros. Se piden hasta 100 productos. Si el precio es exclusivo del Club Dia se usa el precio sin descuento. Las referencias caducan a las 24 horas y se pueden volver a consultar. En el cierre se exige un precio de tique positivo si ha vencido el precio.
