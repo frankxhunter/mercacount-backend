@@ -353,8 +353,8 @@ Pasa un recurrente programado a la lista ahora.
 ```json
 [{
   "id": 1, "createdAt": "2026-12-05T00:00:00Z", "paidBy": 3,
-  "shippingCents": 250, "shippingParticipantIds": [3], "totalCents": 3500,
-  "lines": [{ "productId": 1, "name": "Aceite", "quantity": 2, "unitPriceCents": 1625, "participantIds": [3] }]
+  "shippingCents": 250, "shippingParticipantIds": [3], "shippingShares": {"3":250}, "totalCents": 3500,
+  "lines": [{ "productId": 1, "name": "Aceite", "quantity": 2, "unitPriceCents": 1625, "participantIds": [3,4], "shares": {"3":2000,"4":1250} }]
 }]
 ```
 
@@ -362,8 +362,13 @@ Pasa un recurrente programado a la lista ahora.
 
 ### `POST /api/lists/{id}/orders` → 201
 ```json
-{ "paidBy": 3, "shippingCents": 250, "lines": [{ "itemId": 1, "quantity": 2 }] }
+{ "paidBy": 3, "shippingCents": 250, "shippingShares": {"3":250},
+  "lines": [{ "itemId": 1, "quantity": 2, "shares": {"3":2000,"4":1250} }] }
 ```
+Cada mapa opcional de reparto usa el ID de miembro como clave y los céntimos a su cargo como valor. En el POST, `shares` debe sumar el importe completo de su línea y `shippingShares` el envío. El servidor rechaza con 400 los mapas vacíos, los miembros ajenos a la lista, los importes negativos y las sumas incorrectas. Las claves determinan los participantes del pedido sin alterar las recurrencias.
+
+Si se omite un mapa, la línea usa los participantes vigentes del artículo (en su defecto, quien paga) y el envío usa todos los miembros. En las respuestas, un mapa vacío indica reparto a partes iguales entre los participantes guardados, con los céntimos sobrantes para los primeros. Si hay importes explícitos, prevalecen tanto en el historial como en los saldos.
+
 El backend recalcula precios. Para líneas de Lidl, Carrefour y Dia se admite `unitPriceCents` positivo por unidad en el cuerpo de cada línea. Es obligatorio si no hay precio vigente y solo se aplica al pedido. Las líneas puntuales se borran de la lista; las recurrentes se reprograman desde ahora.
 
 ### `GET /api/lists/{id}/balances` → 200
@@ -410,8 +415,8 @@ export interface ListItem {
   nextAppearance: string | null; state: 'scheduled' | 'active';
   addedBy: number; participantIds: number[];
 }
-export interface OrderLine { productId: number; name: string; quantity: number; unitPriceCents: number; participantIds: number[]; }
-export interface Order { id: number; createdAt: string; paidBy: number; shippingCents: number; shippingParticipantIds: number[] | null; totalCents: number; lines: OrderLine[]; }
+export interface OrderLine { shares: Record<number, number>; productId: number; name: string; quantity: number; unitPriceCents: number; participantIds: number[]; }
+export interface Order { shippingShares: Record<number, number>; id: number; createdAt: string; paidBy: number; shippingCents: number; shippingParticipantIds: number[] | null; totalCents: number; lines: OrderLine[]; }
 export interface Balance { userId: number; balanceCents: number; }
 ```
 

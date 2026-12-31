@@ -7,6 +7,8 @@ import lombok.Setter;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 
 @Getter
 @Setter
@@ -14,6 +16,13 @@ import java.util.List;
 @Entity
 @Table(name = "order_lines")
 public class OrderLine {
+
+    @ElementCollection
+    @org.hibernate.annotations.BatchSize(size = 64)
+    @CollectionTable(name = "order_line_shares", joinColumns = @JoinColumn(name = "order_line_id"))
+    @MapKeyColumn(name = "user_id")
+    @Column(name = "cents", nullable = false)
+    private Map<Long, Integer> shares = new HashMap<>();
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
