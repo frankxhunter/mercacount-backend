@@ -81,9 +81,15 @@ public class LidlCatalogProvider implements CatalogProvider {
             milbona|naturis|solevita|cien|formil|w5|realvalle|sondey|vitasia|freeway|crownfield|bellarom|deluxe
             """;
 
+    private String verifiedStore(String warehouseCode) {
+        String code = "ES".equals(warehouseCode) ? LidlStores.DEFAULT_CODE : warehouseCode;
+        if (!code.matches("ES[0-9]{4}") || stores.directory().stream().noneMatch(s -> code.equals(s.code())))
+            throw new IllegalStateException("Unverified Lidl store");
+        return code;
+    }
+
     public void fetchCatalog(String warehouseCode, Consumer<List<ProductData>> batchConsumer) {
-        String store = "ES".equals(warehouseCode) ? LidlStores.DEFAULT_CODE : warehouseCode;
-        if (!store.matches("ES[0-9]{4}")) throw new IllegalArgumentException("Invalid Lidl store");
+        String store = verifiedStore(warehouseCode);
         var terms = new LinkedHashSet<>(Arrays.asList(TERMS.strip().split("[|\\n]")));
         var seen = new HashSet<String>();
         var brands = new LinkedHashSet<String>();
@@ -116,7 +122,7 @@ public class LidlCatalogProvider implements CatalogProvider {
                 }
             }
             verified += flush(pending, batchConsumer);
-            if (verified == 0 || verified * 2 < seen.size()) throw new IOException("Incomplete Lidl catalog");
+            if (failures > 0 || verified == 0 || verified * 2 < seen.size()) throw new IOException("Incomplete Lidl catalog");
             log.info("Lidl {}: {} verified products out of {} references", store, verified, seen.size());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -149,8 +155,8 @@ public class LidlCatalogProvider implements CatalogProvider {
     }
 
     public List<ProductData> lookupOrThrow(String warehouseCode, String term) {
-        String store = "ES".equals(warehouseCode) ? LidlStores.DEFAULT_CODE : warehouseCode;
-        if (!store.matches("ES[0-9]{4}") || term.length() < 3 || term.length() > 100) return List.of();
+        if (term.length() < 3 || term.length() > 100) return List.of();
+        String store = verifiedStore(warehouseCode);
         String normalized = TextNormalizer.normalize(term);
         try (var pool = Executors.newFixedThreadPool(4)) {
             var pending = new ArrayList<Future<ProductData>>();
@@ -178,7 +184,10 @@ public class LidlCatalogProvider implements CatalogProvider {
         if (response.statusCode() == 204) return mapper.createArrayNode();
         if (response.statusCode() == 429) throw new IllegalStateException("Lidl rate limit");
         if (response.statusCode() != 200) throw new IOException("Lidl HTTP " + response.statusCode());
-        var results = mapper.readTree(response.body()).path("results");
+        var root = mapper.readTree(response.body());
+        if (root.hasNonNull("storeKey") && !store.equals(root.path("storeKey").asText()))
+            throw new IOException("Wrong Lidl store");
+        var results = root.path("results");
         if (!results.isArray()) throw new IOException("Invalid Lidl response");
         return results;
     }
@@ -208,6 +217,20 @@ public class LidlCatalogProvider implements CatalogProvider {
                 || !"€".equals(item.path("symbol").asText()) || !item.path("price").isNumber()) return null;
         int cents = item.get("price").decimalValue().movePointRight(2).setScale(0, RoundingMode.HALF_UP).intValueExact();
         if (cents <= 0) return null;
+        // price es el precio ordinario. La oferta Plus se publica por separado.
+        Instant expires = now.plus(MAX_AGE);
+        var offer = item.path("lidlPlusOffer");
+        if (offer.isObject()) {
+            try {
+                var start = Instant.parse(offer.path("startValidityDateUtc").asText());
+                var end = Instant.parse(offer.path("endValidityDateUtc").asText());
+                if (!end.isAfter(start)) return null;
+                Instant change = now.isBefore(start) ? start : end;
+                if (change.isAfter(now) && change.isBefore(expires)) expires = change;
+            } catch (java.time.format.DateTimeParseException invalid) {
+                return null;
+            }
+        }
         var pack = new StringJoiner(" · ");
         Integer reference = null;
         String unit = null;
@@ -222,6 +245,6 @@ public class LidlCatalogProvider implements CatalogProvider {
         }
         if (!title.toLowerCase(Locale.ROOT).contains(brand.toLowerCase(Locale.ROOT))) title += " " + brand;
         return new ProductData("lidl-" + id, title, pack.toString(), item.path("productLine").asText("Lidl"),
-                cents, reference, unit, image, now.plus(MAX_AGE));
+                cents, reference, unit, image, expires);
     }
 }

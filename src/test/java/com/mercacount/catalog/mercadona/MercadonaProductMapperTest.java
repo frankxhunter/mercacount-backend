@@ -62,4 +62,17 @@ class MercadonaProductMapperTest {
                 """, null);
         assertEquals("Lácteos", d.category());
     }
+
+    @Test void verifiesEstimatedPieceAgainstBulkPrice() throws Exception {
+        var banana = """
+                {"id":"1","display_name":"Plátano","price_instructions":{"approx_size":true,
+                "size_format":"kg","unit_size":0.154,"bulk_price":"2.45","unit_price":"0.38",
+                "reference_price":"2.450","reference_format":"kg"}}
+                """;
+        var data = map(banana, "Fruta");
+        assertEquals(38, data.unitPriceCents());
+        assertEquals(245, data.referencePriceCents());
+        assertTrue(data.packaging().contains("aprox"));
+        assertNull(map(banana.replace("0.38","2.45"), "Fruta"));
+    }
 }

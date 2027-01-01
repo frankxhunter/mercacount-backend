@@ -44,10 +44,15 @@ public class MercadonaCatalogProvider implements CatalogProvider {
             throw new CatalogUnavailableException("Empty category tree for warehouse " + warehouseCode);
         }
         for (JsonNode top : topLevel) {
+            if (!top.path("categories").isArray()) throw new CatalogUnavailableException("Invalid category tree");
             for (JsonNode sub : top.path("categories")) {
                 JsonNode category = client.category(sub.path("id").asInt(), warehouseCode);
+                if (!category.path("categories").isArray())
+                    throw new CatalogUnavailableException("Invalid Mercadona category");
                 List<ProductData> batch = new ArrayList<>();
                 for (JsonNode group : category.path("categories")) {
+                    if (!group.path("products").isArray())
+                        throw new CatalogUnavailableException("Invalid Mercadona product group");
                     String groupName = group.path("name").asText(null);
                     for (JsonNode product : group.path("products")) {
                         ProductData data = MercadonaProductMapper.fromJson(product, groupName);

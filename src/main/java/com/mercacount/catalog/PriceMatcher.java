@@ -62,7 +62,7 @@ public final class PriceMatcher {
     }
 
     public static Offer convert(Entry from, int quantity, Entry to) {
-        if (from.size == null || to.size == null || !from.size.unit().equals(to.size.unit())
+        if (quantity <= 0 || from.size == null || to.size == null || !from.size.unit().equals(to.size.unit())
                 || from.product.store().equals(to.product.store()) || from.product.unitPriceCents() <= 0
                 || to.product.unitPriceCents() <= 0 || !from.restrictions.equals(to.restrictions)) return null;
         try {

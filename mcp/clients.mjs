@@ -149,22 +149,25 @@ export function mercacount(env, fetchFn = fetch, store) {
     async comparison(listId, policy, stores) {
       const params = new URLSearchParams({ policy, ...(stores && { stores: stores.join(',') }) });
       const offer = z.object({
-        product: z.object({ id: positiveInt, store: text, name: text, packaging: text.nullish() }),
+        product: z.object({ id: positiveInt, store: text, name: text, packaging: text.nullish(),
+          warehouseCode: text.nullish(), consultedAt: text.nullish(), validUntil: text.nullish() }),
         quantity: positiveInt, totalCents: z.int().nonnegative(), perUnitCents: z.int().nonnegative(),
         size: z.object({ amount: z.number(), unit: text }).nullable(),
       });
       const report = z.object({
         stores: z.array(text).optional(), unavailableStores: z.array(text).optional(), diaPartial: z.boolean().optional(),
+        advisoryStores: z.record(text, text).optional(), rankedStores: z.array(text).optional(),
+        optimizedStores: z.array(text).optional(), marginCents: z.int().nonnegative().optional(),
         totals: z.record(text, z.object({ cents: z.int().nonnegative(), count: z.int().nonnegative() })).optional(),
         name: text, lidlStore: text.nullish(), compared: z.int().nonnegative(), originalCents: z.int().nonnegative(),
         mercadonaCents: z.int().nonnegative(), lidlCents: z.int().nonnegative(), optimizedCents: z.int().nonnegative(),
-        lines: z.array(z.object({ itemId: positiveInt, original: offer, matches: z.record(text, z.object({ status: text, selected: offer.nullable() })).optional(), match: z.object({ status: text, selected: offer.nullable() }) })),
+        lines: z.array(z.object({ itemId: positiveInt, withinMargin: z.boolean().optional(), otherZone: z.boolean().optional(), original: offer, matches: z.record(text, z.object({ status: text, selected: offer.nullable() })).optional(), match: z.object({ status: text, selected: offer.nullable() }) })),
       }).parse(await get('/lists/' + positiveInt.parse(listId) + '/comparison?' + params));
       return { ...report, listId, policy, pending: report.lines.length - report.compared,
         reviewUrl: 'https://www.mercacount.app/lists/' + listId + '/comparison?' + params,
-        lines: report.lines.map(({ itemId, original, matches, match: { selected, status } }) => ({
-          itemId, original, selected, status, ...(matches && { matches }),
-          cheapestStore: !selected ? null : (selected.totalCents < original.totalCents ? selected : original).product.store,
+        lines: report.lines.map(({ itemId, original, matches, withinMargin, otherZone, match: { selected, status } }) => ({
+          itemId, original, selected, status, withinMargin, otherZone, ...(matches && { matches }),
+          cheapestStore: !selected || withinMargin ? null : (selected.totalCents < original.totalCents ? selected : original).product.store,
         })) };
     },
     async search(q, page, size, store = 'mercadona', listId) {

@@ -71,10 +71,15 @@ class MercadonaClient {
         RestClientException last = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
-                return http.get()
+                var response = http.get()
                         .uri(path + "?lang={lang}&wh={wh}", language, warehouse)
                         .retrieve()
-                        .body(JsonNode.class);
+                        .toEntity(JsonNode.class);
+                String actual = response.getHeaders().getFirst("x-customer-wh");
+                if (actual != null && !warehouse.equals(actual.trim()))
+                    throw new CatalogUnavailableException("Mercadona returned another warehouse");
+                if (response.getBody() == null) throw new CatalogUnavailableException("Empty Mercadona response");
+                return response.getBody();
             } catch (HttpClientErrorException e) {
                 throw e; // 4xx: reintentar no sirve
             } catch (RestClientException e) {

@@ -1,7 +1,7 @@
 package com.mercacount.services;
 
 import com.mercacount.catalog.CatalogProvider;
-import com.mercacount.exceptions.CatalogUnavailableException;
+import com.mercacount.catalog.ProductData;
 import com.mercacount.models.Warehouse;
 import com.mercacount.repositories.WarehouseRepository;
 import jakarta.annotation.PreDestroy;
@@ -10,13 +10,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -82,29 +82,26 @@ public class CatalogSyncService {
         w.setLastSyncStatus(Warehouse.STATUS_RUNNING);
         warehouses.save(w);
 
-        AtomicInteger seen = new AtomicInteger();
+        var snapshot = new LinkedHashMap<String, ProductData>();
         try {
-            provider.fetchCatalog(w.getCode(), batch -> seen.addAndGet(writer.upsertBatch(warehouseId, batch, started)));
+            provider.fetchCatalog(w.getCode(), batch -> {
+                for (var product : batch) snapshot.put(product.externalId(), product);
+            });
+            int total = snapshot.size();
+            int previous = w.getProductCount();
+            if (total == 0 || total < previous * MIN_RATIO_TO_DEACTIVATE) {
+                log.warn("Suspicious sync for {}/{}: {} distinct products (previously {})",
+                        w.getStore(), w.getCode(), total, previous);
+                w.setLastSyncStatus(Warehouse.STATUS_SUSPICIOUS);
+            } else {
+                int deactivated = writer.publish(warehouseId, List.copyOf(snapshot.values()), started);
+                log.info("Sync {}/{} done: {} products, {} deactivated", w.getStore(), w.getCode(), total, deactivated);
+                w.setProductCount(total);
+                w.setLastSyncStatus(Warehouse.STATUS_OK);
+            }
         } catch (Exception e) {
             log.error("Catalog sync failed for {}/{}", w.getStore(), w.getCode(), e);
             w.setLastSyncStatus(Warehouse.STATUS_FAILED);
-            w.setLastSyncFinishedAt(Instant.now());
-            warehouses.save(w);
-            return;
-        }
-
-        int total = seen.get();
-        int previous = w.getProductCount();
-        if (total == 0 || (previous > 0 && total < previous * MIN_RATIO_TO_DEACTIVATE)) {
-            // Posible cambio de la API o respuesta incompleta: conservamos lo que había
-            log.warn("Suspicious sync for {}/{}: {} products (previously {}); nothing deactivated",
-                    w.getStore(), w.getCode(), total, previous);
-            w.setLastSyncStatus(Warehouse.STATUS_SUSPICIOUS);
-        } else {
-            int deactivated = writer.deactivateStale(warehouseId, started);
-            log.info("Sync {}/{} done: {} products, {} deactivated", w.getStore(), w.getCode(), total, deactivated);
-            w.setProductCount(total);
-            w.setLastSyncStatus(Warehouse.STATUS_OK);
         }
         w.setLastSyncFinishedAt(Instant.now());
         warehouses.save(w);
@@ -114,7 +111,7 @@ public class CatalogSyncService {
     public void requestSyncAll() {
         for (Warehouse w : warehouses.findAll()) {
             // Las consultas puntuales de Lidl no suscriben la sucursal al catálogo completo.
-            if (Warehouse.STATUS_PARTIAL.equals(w.getLastSyncStatus())) continue;
+            if (!providers.containsKey(w.getStore()) || Warehouse.STATUS_PARTIAL.equals(w.getLastSyncStatus())) continue;
             requestSync(w.getId());
         }
     }

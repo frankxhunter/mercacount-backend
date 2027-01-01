@@ -112,7 +112,8 @@ class ComparisonServiceTest {
         assertEquals("dia", rice.match().selected().product().store());
         assertEquals(4, rice.match().selected().quantity());
         var manual = new Options(Policy.standard, Map.of(71000L,71004L));
-        assertEquals(220, service.compare(user,-710L,all,manual).optimizedCents());
+        assertEquals("national", r.advisoryStores().get("carrefour"));
+        assertEquals(0, service.compare(user,-710L,all,manual).compared());
         var copy = service.apply(user,-710L,all,new Apply(options, UUID.fromString(r.revision()),Action.carrefour,Set.of()));
         var optimized = service.apply(user,-710L,all,new Apply(options, UUID.fromString(r.revision()),Action.optimized,Set.of()));
         em.flush();
@@ -145,6 +146,21 @@ class ComparisonServiceTest {
                 .andExpect(jsonPath("$.comparisonPrices.71001.totalCents").value(240))
                 .andExpect(jsonPath("$.comparisonPrices.71001.perUnitCents").value(120));
         mvc.perform(get(path).header("Authorization",bearer("cmp3@example.test"))).andExpect(status().isNotFound());
+    }
+
+    @Test void zoneChangeOnlyRepricesExactLocalSkuWithoutModifyingTheList() {
+        db.update("insert into warehouses(id,store,code) values(-713,'mercadona','trip')");
+        var moved = Map.of("mercadona", -713L, "lidl", -711L);
+        var before = service.compare(user, -710L, moved, options);
+        assertEquals(0, before.compared());
+        assertTrue(before.lines().stream().allMatch(Line::otherZone));
+        db.update("""
+                insert into products(id,warehouse_id,external_id,name,search_name,packaging,unit_price_cents,last_synced_at)
+                values (71006,-713,'a','Arroz largo Hacendado','arroz','1 kg',180,now())
+                """);
+        var after = service.compare(user, -710L, moved, options);
+        assertEquals(360, after.originalCents());
+        assertEquals(71000, db.queryForObject("select product_id from items where id=71000", Integer.class));
     }
 
     @Test void travelZoneSharedOnlyByMembers() throws Exception {
@@ -351,6 +367,26 @@ class ComparisonServiceTest {
         assertEquals(320, report().lidlCents());
     }
 
+    @Test void provisionalMarginPreservesOriginalAndSourcePauseInvalidatesConfirmation() {
+        db.update("update products set unit_price_cents=74 where id=71001");
+        new CatalogScheduler(null, warehouseRepository, db).priceHealth();
+        var close = report();
+        assertEquals(300, close.optimizedCents());
+        assertTrue(close.lines().stream().anyMatch(Line::withinMargin));
+        assertTrue(close.rankedStores().isEmpty());
+        db.update("insert into paused_price_sources values('lidl')");
+        var paused = report();
+        assertEquals(0, paused.compared());
+        assertEquals(1, paused.totals().get("lidl").count());
+        assertThrows(BadRequestException.class, () -> apply(close, Action.replace));
+    }
+
+    @Test void fallbackBranchAndNationalSourcesNeverDetermineSavings() {
+        when(stores.selected(null, "16002")).thenReturn(new LidlStores.Store("ES0573","Cuenca","16003"));
+        assertEquals("reference", report().advisoryStores().get("lidl"));
+        assertEquals(0, report().compared());
+    }
+
     @Test void changingPriceOrExpiryInvalidatesPreview() {
         var r = report();
         db.update("update products set unit_price_cents=75 where id=71001");
@@ -367,5 +403,42 @@ class ComparisonServiceTest {
         assertEquals(4,db.queryForObject("select quantity from items where id=71000 and recurrence_every=2",Integer.class));
         assertEquals(240, report().originalCents());
         assertEquals(300, report().mercadonaCents());
+    }
+
+    @Autowired CatalogWriter writer;
+    @Autowired com.mercacount.repositories.WarehouseRepository warehouseRepository;
+
+    @Test void activePricesAreGroupedAndExpiredOriginsCannotGenerateSavings() {
+        var sync = org.mockito.Mockito.mock(CatalogSyncService.class);
+        var catalog = org.mockito.Mockito.mock(CatalogService.class);
+        var job = new ActivePriceRefresh(db, warehouseRepository, sync, catalog, null, writer);
+        db.update("update products set valid_until=now() where warehouse_id=-710");
+        assertEquals(0, report().compared());
+        job.refresh();
+        job.refresh();
+        org.mockito.Mockito.verify(sync).requestSync(-710L);
+        var started = java.time.Instant.now().plusSeconds(1).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var fresh = new com.mercacount.catalog.ProductData("a","Arroz largo Hacendado","1 kg",null,170,null,null,null);
+        writer.publish(-710L, List.of(fresh), started);
+        writer.upsertBatch(-710L, List.of(new com.mercacount.catalog.ProductData("a","Old",null,null,120,null,null,null)),
+                started.minusSeconds(1));
+        em.flush();
+        assertEquals(170, db.queryForObject("select unit_price_cents from products where id=71000", Integer.class));
+        assertEquals(started.plusSeconds(172800), db.queryForObject("select valid_until from products where id=71000",
+                java.sql.Timestamp.class).toInstant());
+    }
+
+    @Test void refreshesDiaWithoutRequestingAFullCatalog() {
+        db.update("insert into warehouses(id,store,code,last_sync_status) values(-718,'dia','08204','PARTIAL')");
+        db.update("update products set warehouse_id=-718, name='Leche entera Dia',valid_until=now()+interval '3 hours' where id=71000");
+        var sync = org.mockito.Mockito.mock(CatalogSyncService.class);
+        var catalog = org.mockito.Mockito.mock(CatalogService.class);
+        var job = new ActivePriceRefresh(db, warehouseRepository, sync, catalog, null, writer);
+        job.refresh();
+        job.refresh();
+        org.mockito.Mockito.verify(catalog).refreshDiaPrices(
+                org.mockito.ArgumentMatchers.argThat(w -> "08204".equals(w.getCode())),
+                org.mockito.ArgumentMatchers.startsWith("leche"));
+        org.mockito.Mockito.verify(sync, org.mockito.Mockito.never()).requestSync(-718L);
     }
 }

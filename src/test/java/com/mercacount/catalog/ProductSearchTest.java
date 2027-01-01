@@ -14,7 +14,7 @@ import static org.mockito.Mockito.*;
 class ProductSearchTest {
     private SearchResult product(long id, String name, String pack, int price) {
         return new SearchResult(id, ""+id, name, pack, null, price, null, null, null,
-                false, id == 2 ? "lidl" : "mercadona", 0L, false);
+                false, id == 2 ? "lidl" : "mercadona", 0L, false, null, null, null);
     }
 
     private List<Long> find(String q) {

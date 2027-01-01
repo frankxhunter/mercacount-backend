@@ -11,6 +11,17 @@ import java.util.List;
 
 public interface ShoppingOrderRepository extends JpaRepository<ShoppingOrder, Long> {
 
+    @Modifying
+    @Query(value = """
+            INSERT INTO receipt_price_stats(week_start, store, samples, differences, signed_cents, absolute_cents)
+            VALUES (date_trunc('week', current_date), ?1, 1, CASE WHEN ?2 = 0 THEN 0 ELSE 1 END, ?2, abs(?2))
+            ON CONFLICT (week_start, store) DO UPDATE SET samples=receipt_price_stats.samples+1,
+              differences=receipt_price_stats.differences+excluded.differences,
+              signed_cents=receipt_price_stats.signed_cents+excluded.signed_cents,
+              absolute_cents=receipt_price_stats.absolute_cents+excluded.absolute_cents
+            """, nativeQuery = true)
+    void recordReceiptPrice(String store, int delta);
+
     interface Payment {
         Long getPayer();
         Long getRecipient();

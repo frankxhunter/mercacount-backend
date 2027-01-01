@@ -1,4 +1,5 @@
 package com.mercacount.controllers;
+import com.mercacount.catalog.DiaSearch;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mercacount.catalog.ProductData;
@@ -55,8 +56,8 @@ class OnlineStoresTest {
             mvc.perform(get("/api/catalog/branches?postalCode=08204&store=" + store).header(AUTHORIZATION,auth))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.branches[0].code").isNotEmpty());
         String url = "/api/catalog/search?listId=-982&store=carrefour,dia&q=leche";
-        when(dia.lookup("leche","08203")).thenReturn(List.of(new ProductData("111","Leche Dia 1 L",null,null,120,null,null,null)));
-        when(dia.lookup("leche","08204")).thenReturn(List.of(new ProductData("111","Leche Dia 1 L",null,null,115,null,null,null)));
+        when(dia.lookup("leche","08203")).thenReturn(new DiaSearch.Result(List.of(new ProductData("111","Leche Dia 1 L",null,null,120,null,null,null)), true));
+        when(dia.lookup("leche","08204")).thenReturn(new DiaSearch.Result(List.of(new ProductData("111","Leche Dia 1 L",null,null,115,null,null,null)), true));
         mvc.perform(get(url).header(AUTHORIZATION,auth)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].unitPriceCents").value(120));
         mvc.perform(patch("/api/lists/-982").header(AUTHORIZATION,auth).contentType(APPLICATION_JSON).content("""
@@ -89,7 +90,7 @@ class OnlineStoresTest {
                 insert into products(warehouse_id,external_id,name,search_name,unit_price_cents,last_synced_at)
                 values(-981,'123','Arroz Carrefour','arroz carrefour',125,now())
                 """);
-        when(dia.lookup("arroz", "08203")).thenReturn(List.of(new ProductData("123","Arroz Dia",null,null,120,null,null,null)));
+        when(dia.lookup("arroz", "08203")).thenReturn(new DiaSearch.Result(List.of(new ProductData("123","Arroz Dia",null,null,120,null,null,null)), true));
         var auth = bearer("online@example.test");
         String url = "/api/catalog/search?listId=-981&store=carrefour,dia&q=arroz";
         var response = mvc.perform(get(url).header(AUTHORIZATION,auth))

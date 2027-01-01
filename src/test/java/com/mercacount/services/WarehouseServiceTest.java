@@ -46,6 +46,7 @@ class WarehouseServiceTest {
         w.setLastSyncStatus(Warehouse.STATUS_OK);
         PostalCodeWarehouse mapping = new PostalCodeWarehouse();
         mapping.setWarehouse(w);
+        mapping.setResolvedAt(java.time.Instant.now());
         when(postalCodes.findByStoreAndPostalCode("mercadona", "08001")).thenReturn(Optional.of(mapping));
 
         assertSame(w, service.forPostalCode("mercadona", "08001"));
@@ -85,5 +86,19 @@ class WarehouseServiceTest {
         assertThrows(BadRequestException.class, () -> service.forPostalCode("mercadona", "99999"));
         assertThrows(BadRequestException.class, () -> service.forPostalCode("mercadona", "abc12"));
         verify(provider, never()).resolveWarehouse(any());
+    }
+
+    @Test void refreshesAnOldPostalMapping() {
+        var mapping = new PostalCodeWarehouse();
+        mapping.setWarehouse(new Warehouse("mercadona", "old"));
+        mapping.setResolvedAt(java.time.Instant.EPOCH);
+        var current = new Warehouse("mercadona", "new");
+        current.setId(42L);
+        when(postalCodes.findByStoreAndPostalCode("mercadona", "08001")).thenReturn(Optional.of(mapping));
+        when(provider.resolveWarehouse("08001")).thenReturn(Optional.of("new"));
+        when(warehouses.findByStoreAndCode("mercadona", "new")).thenReturn(Optional.of(current));
+        assertSame(current, service.forPostalCode("mercadona","08001"));
+        verify(postalCodes).save(mapping);
+        verify(sync).requestSync(42L);
     }
 }

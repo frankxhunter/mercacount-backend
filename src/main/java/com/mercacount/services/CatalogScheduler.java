@@ -12,10 +12,36 @@ import org.springframework.stereotype.Component;
 public class CatalogScheduler {
 
     private final CatalogSyncService sync;
+    private final org.springframework.jdbc.core.JdbcTemplate db;
+
+    @Scheduled(cron = "0 0 9 * * MON", zone = "Europe/Madrid")
+    public void priceHealth() {
+        var log = org.slf4j.LoggerFactory.getLogger(CatalogScheduler.class);
+        db.query("""
+                select w.store, count(*) as active,
+                       count(*) filter (where p.unit_price_cents>0 and p.valid_until>now()) as fresh,
+                       round(avg(extract(epoch from now()-p.last_synced_at)/3600)) as age_hours,
+                       coalesce(max(s.samples),0) as samples, coalesce(max(s.differences),0) as differences,
+                       coalesce(max(s.absolute_cents),0) as absolute_cents
+                from products p join warehouses w on w.id=p.warehouse_id
+                left join receipt_price_stats s on s.store=w.store
+                    and s.week_start=date_trunc('week', current_date)-interval '7 days'
+                where p.active group by w.store
+                """, row -> {
+            long active = row.getLong("active"), fresh = row.getLong("fresh");
+            long samples = row.getLong("samples"), differences = row.getLong("differences");
+            log.info("Price quality {} fresh={}/{} avgAgeHours={} receiptDifferences={}/{} absoluteCents={}",
+                    row.getString("store"), fresh, active, row.getLong("age_hours"), differences, samples,
+                    row.getLong("absolute_cents"));
+            if (fresh * 10 < active * 9 || samples >= 20 && differences * 10 > samples)
+                log.warn("Review price source {}", row.getString("store"));
+        });
+    }
 
     private final WarehouseRepository warehouses;
 
-    public CatalogScheduler(CatalogSyncService sync, WarehouseRepository warehouses) {
+    public CatalogScheduler(CatalogSyncService sync, WarehouseRepository warehouses, org.springframework.jdbc.core.JdbcTemplate db) {
+        this.db = db;
         this.warehouses = warehouses;
         this.sync = sync;
     }

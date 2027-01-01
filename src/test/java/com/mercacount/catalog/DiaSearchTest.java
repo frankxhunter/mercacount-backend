@@ -29,6 +29,15 @@ class DiaSearchTest {
     }
 
     @Test
+    void conditionalPricesUseOnlyAnAvailableOrdinaryPrice() throws Exception {
+        var item = MILK.replace("\"prices\"", "\"stamp_description\":\"2x1\",\"prices\"");
+        var root = json.readTree("{\"search_items\":[" + item + "]}");
+        assertEquals(690, DiaSearch.parse(root, Instant.EPOCH, "ES").getFirst().unitPriceCents());
+        var missing = json.readTree("{\"search_items\":[" + item.replace("6.90", "null") + "]}");
+        assertTrue(DiaSearch.parse(missing, Instant.EPOCH, "ES").isEmpty());
+    }
+
+    @Test
     void excludesClubDiscountAndDiscountedReference() throws Exception {
         var root = json.readTree("{\"search_items\":[" + MILK.replace("false", "true") + "]}");
         var product = DiaSearch.parse(root, Instant.EPOCH, "ES").getFirst();
@@ -52,5 +61,29 @@ class DiaSearchTest {
                 """);
         assertThrows(DiaSearch.NoDelivery.class, () -> DiaSearch.parse(root, Instant.EPOCH, "35001"));
         assertTrue(DiaSearch.parse(root, Instant.EPOCH, "28041").isEmpty());
+    }
+
+    @Test void followsPagesAndKeepsPackCodesDistinct() throws Exception {
+        var root = json.readTree("{\"pagination\":{\"page_number\":1,\"total_pages\":2},\"search_items\":[" + MILK + "]}");
+        var second = json.readTree(root.toString().replace("123","123P6").replace("number\":1","number\":2"));
+        var client = new DiaSearch() {
+            @Override com.fasterxml.jackson.databind.JsonNode fetchPage(String query, String postal, int page, long timeout) {
+                return page == 1 ? root : second;
+            }
+        };
+        var result = client.lookup("leche","ES");
+        assertTrue(result.complete());
+        assertEquals("dia-123P6", result.items().getLast().externalId());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) second.path("pagination")).put("page_number",1);
+        assertFalse(client.lookup("leche","ES").complete());
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "dia.live", matches = "true")
+    void loadsMultiplePages() {
+        var result = new DiaSearch().lookup("leche", "08204");
+        assertTrue(result.items().size() > 100);
+        assertTrue(result.items().stream().anyMatch(p -> p.externalId().endsWith("P6")));
+        System.out.println("Dia: " + result.items().size() + ", complete=" + result.complete());
     }
 }

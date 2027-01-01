@@ -52,6 +52,15 @@ class OrderServiceTest {
         assertEquals(250, result.totalCents());
         assertEquals(0, item.getProduct().getUnitPriceCents());
         assertEquals("lidl", result.lines().getFirst().store());
+        var expired = new Product(new Warehouse("mercadona", "3441"), "123");
+        expired.setUnitPriceCents(250);
+        item.setProduct(expired);
+        assertEquals(250, service.create(2L, user, priced).totalCents());
+        assertEquals(250, expired.getUnitPriceCents());
+        verify(orders).recordReceiptPrice("mercadona", -125);
+        expired.setValidUntil(java.time.Instant.EPOCH);
+        assertEquals(250, service.create(2L, user, priced).totalCents());
+        assertEquals(0, expired.getUnitPriceCents());
 
         var registrationDay = LocalDate.ofInstant(result.createdAt(), ZoneId.of("Europe/Madrid"));
         assertEquals(date == null ? registrationDay : date, result.purchaseDate());

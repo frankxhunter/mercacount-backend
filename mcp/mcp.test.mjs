@@ -41,7 +41,7 @@ function fixture() {
       assert.equal(method, 'GET');
       if (url === lists) return Response.json([{ id: 9, name: 'Casa', createdBy: 12 }]);
       if (url === lists + '/9/comparison?policy=standard&stores=carrefour%2Cdia') return Response.json({
-        name: 'Compra', stores: ['carrefour', 'dia'], lidlStore: null, diaPartial: true,
+        name: 'Compra', stores: ['carrefour', 'dia'], advisoryStores: { carrefour: 'national' }, rankedStores: [], lidlStore: null, diaPartial: true,
         totals: { carrefour: { count: 0, cents: 0 }, dia: { count: 0, cents: 0 } },
         compared: 0, originalCents: 0, mercadonaCents: 0, lidlCents: 0, optimizedCents: 0, lines: [],
       });
@@ -126,6 +126,8 @@ test('sesión MCP completa con lista compartida, variantes, confirmación y lect
   assert.equal(report.reviewUrl, 'https://www.mercacount.app/lists/9/comparison?policy=standard');
   const online = (await call('mercacount_comparar_precios', { listId: 9, stores: ['carrefour', 'dia'] })).structuredContent;
   assert.equal(online.diaPartial, true);
+  assert.deepEqual(online.rankedStores, []);
+  assert.equal(online.advisoryStores.carrefour, 'national');
   assert.equal(online.totals.carrefour.count, 0);
   assert.match(online.reviewUrl, /stores=carrefour%2Cdia/);
   assert.equal(items[0].participantIds, undefined);
