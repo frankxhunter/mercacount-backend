@@ -44,6 +44,7 @@ class LidlCatalogProviderTest {
                 return java.util.List.of(canFeu, passeig);
             }
         };
+        assertThrows(IllegalStateException.class, () -> new LidlCatalogProvider(stores).lookupOrThrow("ES9999","leche"));
         var options = new BranchDirectory(stores).list("lidl", "08204");
         assertEquals("ES2014", options.automatic());
         assertEquals(0.7, options.branches().getFirst().distanceKm());
@@ -65,5 +66,16 @@ class LidlCatalogProviderTest {
         assertNull(parse(WATER.replace("0.26", "0")));
         assertNull(parse(WATER.replace("mam.cdn.schwarz", "example.com")));
         assertNull(parse(WATER.replace("false", "true")));
+    }
+
+    @Test void regularPriceExpiresAtNextCampaignBoundary() throws Exception {
+        var offer = WATER.replace("\"price\":", """
+                "lidlPlusOffer":{"largePartNumeric":0.19,"startValidityDateUtc":"1970-01-01T00:00:00Z",
+                "endValidityDateUtc":"1970-01-01T03:00:00Z"},"price":
+                """);
+        assertEquals(26, parse(offer).unitPriceCents());
+        assertEquals(Instant.EPOCH.plusSeconds(10800), parse(offer).validUntil());
+        assertEquals(Instant.EPOCH.plusSeconds(3600), parse(offer.replace("T00:", "T01:")).validUntil());
+        assertNull(parse(offer.replace("T03:", "invalid")));
     }
 }

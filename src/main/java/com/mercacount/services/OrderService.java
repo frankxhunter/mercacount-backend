@@ -129,8 +129,10 @@ public class OrderService {
 
             int unitPriceCents = item.getProduct().getUnitPriceCents();
             if (requested.unitPriceCents() != null) {
-                if (!List.of("lidl", "carrefour", "dia").contains(item.getProduct().getWarehouse().getStore()))
-                    throw new BadRequestException("Price override not available for this store");
+                if (unitPriceCents > 0) {
+                    orders.recordReceiptPrice(item.getProduct().getWarehouse().getStore(),
+                            requested.unitPriceCents() - unitPriceCents);
+                }
                 unitPriceCents = requested.unitPriceCents();
             }
             if (unitPriceCents <= 0) throw new BadRequestException("Enter the price on the receipt");

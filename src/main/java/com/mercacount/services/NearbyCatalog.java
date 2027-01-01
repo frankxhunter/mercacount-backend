@@ -149,8 +149,9 @@ public class NearbyCatalog {
             warehouse = warehouses.nearbyLidl(code);
             try {
                 checked.get(code + ":" + source.term(), key -> {
+                    Instant started = Instant.now();
                     var extra = lidl.lookupOrThrow(code, source.term());
-                    if (!extra.isEmpty()) writer.upsertBatch(warehouse.getId(), extra, Instant.now());
+                    if (!extra.isEmpty()) writer.upsertBatch(warehouse.getId(), extra, started);
                     return true;
                 });
             } catch (IllegalStateException unavailable) {

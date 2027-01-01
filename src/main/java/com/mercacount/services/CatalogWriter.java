@@ -46,11 +46,21 @@ public class CatalogWriter {
             if (p == null) {
                 p = new Product(ref, d.externalId());
             }
+            // Una descarga lenta no debe sustituir una consulta posterior de la misma referencia.
+            if (p.getLastSyncedAt() != null && p.getLastSyncedAt().isAfter(syncTime)) continue;
             p.apply(d, syncTime);
             toSave.add(p);
         }
         products.saveAll(toSave);
         return toSave.size();
+    }
+
+    /** Publica solo descargas completas, sin mantener una transacción durante las peticiones HTTP. */
+    @Transactional
+    public int publish(Long warehouseId, List<ProductData> products, Instant started) {
+        for (int i = 0; i < products.size(); i += 250)
+            upsertBatch(warehouseId, products.subList(i, Math.min(i + 250, products.size())), started);
+        return deactivateStale(warehouseId, started);
     }
 
     /** Desactiva los productos que el almacén ya no devuelve (no se borran: pedidos antiguos pueden referenciarlos). */

@@ -29,7 +29,7 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
     // A comparison does not need purchase history. Only fetch the source rows and destination catalogs.
     @Query(value = """
             SELECT p.id, p.external_id, p.name, p.packaging, p.category, p.unit_price_cents,
-                   p.reference_price_cents, p.reference_format, p.image_url, w.store
+                   p.reference_price_cents, p.reference_format, p.image_url, w.store, w.code, p.last_synced_at, p.valid_until
             FROM products p JOIN warehouses w ON w.id = p.warehouse_id
             """ + ELIGIBLE + """
               AND p.unit_price_cents > 0
@@ -43,7 +43,8 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
             SELECT p.id, p.external_id, p.name, p.packaging, p.category,
                    p.unit_price_cents,
                    p.reference_price_cents, p.reference_format, p.image_url,
-                   CASE WHEN history.product_id IS NULL THEN FALSE ELSE TRUE END AS favorite, w.store, COALESCE(history.purchases, 0), FALSE AS related
+                   CASE WHEN history.product_id IS NULL THEN FALSE ELSE TRUE END AS favorite, w.store, COALESCE(history.purchases, 0), FALSE AS related,
+                   w.code, p.last_synced_at, p.valid_until
             FROM products p JOIN warehouses w ON w.id = p.warehouse_id
             LEFT JOIN (
                 SELECT events.product_id, COUNT(DISTINCT events.order_id) AS purchases

@@ -19,7 +19,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Traduce código postal -> almacén (resolviéndolo una sola vez contra la tienda) y lanza de forma perezosa
+ * Traduce código postal -> almacén (revalidando el reparto cada día) y lanza de forma perezosa
  * la primera descarga del catálogo del almacén. A propósito NO es @Transactional: cada escritura se confirma
  * antes de encolar la sincronización, para que el hilo de fondo ya vea el almacén.
  */
@@ -60,9 +60,9 @@ public class WarehouseService {
         if (provider == null) {
             throw new BadRequestException("Unknown store: " + store);
         }
-        Warehouse warehouse = postalCodes.findByStoreAndPostalCode(store, postalCode)
-                .map(PostalCodeWarehouse::getWarehouse)
-                .orElseGet(() -> resolveAndStore(provider, store, postalCode));
+        var mapping = postalCodes.findByStoreAndPostalCode(store, postalCode).orElseGet(PostalCodeWarehouse::new);
+        boolean fresh = mapping.getResolvedAt() != null && mapping.getResolvedAt().isAfter(Instant.now().minusSeconds(86400));
+        Warehouse warehouse = fresh ? mapping.getWarehouse() : resolveAndStore(provider, store, postalCode, mapping);
 
         // Primera vez que alguien usa este almacén: descarga perezosa del catálogo
         if (warehouse.getLastSyncStatus() == null
@@ -92,11 +92,10 @@ public class WarehouseService {
         return warehouse;
     }
 
-    private Warehouse resolveAndStore(CatalogProvider provider, String store, String postalCode) {
+    private Warehouse resolveAndStore(CatalogProvider provider, String store, String postalCode, PostalCodeWarehouse mapping) {
         String code = provider.resolveWarehouse(postalCode)
                 .orElseThrow(() -> new BadRequestException("This store does not deliver to that postal code"));
         Warehouse warehouse = findOrCreate(store, code);
-        PostalCodeWarehouse mapping = new PostalCodeWarehouse();
         mapping.setStore(store);
         mapping.setPostalCode(postalCode);
         mapping.setWarehouse(warehouse);

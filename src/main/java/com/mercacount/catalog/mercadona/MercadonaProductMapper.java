@@ -17,8 +17,16 @@ final class MercadonaProductMapper {
         String name = text(n, "display_name");
         JsonNode pi = n.path("price_instructions");
         Integer unitPrice = cents(pi.path("unit_price"));
-        if (id == null || name == null || unitPrice == null) {
+        if (id == null || name == null || unitPrice == null || unitPrice <= 0) {
             return null;
+        }
+        // En venta al peso, unit_price es la estimación por pieza, nunca el precio por kilo.
+        if (pi.path("approx_size").asBoolean() && "kg".equalsIgnoreCase(text(pi, "size_format"))) {
+            Integer bulk = cents(pi.path("bulk_price"));
+            var size = pi.path("unit_size");
+            if (bulk == null || bulk <= 0 || !size.isNumber() || size.decimalValue().signum() <= 0
+                    || size.decimalValue().multiply(BigDecimal.valueOf(bulk))
+                       .subtract(BigDecimal.valueOf(unitPrice)).abs().compareTo(BigDecimal.ONE) > 0) return null;
         }
         return new ProductData(
                 id,
@@ -34,7 +42,8 @@ final class MercadonaProductMapper {
     private static String packaging(JsonNode n, JsonNode pi) {
         String pack = text(n, "packaging");
         String unit = text(pi, "size_format");
-        if (unit == null || !pi.path("unit_size").isNumber() || pi.path("approx_size").asBoolean()
+        if (pi.path("approx_size").asBoolean()) return pack == null ? "Peso aprox." : pack + " aprox.";
+        if (unit == null || !pi.path("unit_size").isNumber()
                 || pi.path("unit_size").asDouble() <= 0) return pack;
         String size = pi.path("unit_size").decimalValue().stripTrailingZeros().toPlainString();
         int count = pi.path("total_units").asInt();

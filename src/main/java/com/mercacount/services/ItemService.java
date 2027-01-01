@@ -64,7 +64,7 @@ public class ItemService {
                 : products.findById(request.productId())
                         .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
 
-        if (List.of("dia", "carrefour").contains(product.getWarehouse().getStore())
+        if (List.of("mercadona", "dia", "carrefour").contains(product.getWarehouse().getStore())
                 && (!product.isActive() || product.getUnitPriceCents() <= 0))
             throw new BadRequestException("Product no longer available");
         if ("lidl".equals(product.getWarehouse().getStore()) && (!product.isActive()

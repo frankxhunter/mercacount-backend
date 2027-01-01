@@ -54,7 +54,6 @@ class CatalogSyncServiceTest {
             consumer.accept(batch);
             return null;
         }).when(provider).fetchCatalog(eq("bcn1"), any());
-        when(writer.upsertBatch(eq(1L), any(), any(Instant.class))).thenAnswer(i -> ((List<?>) i.getArgument(1)).size());
     }
 
     @Test
@@ -64,7 +63,7 @@ class CatalogSyncServiceTest {
 
         service.sync(1L);
 
-        verify(writer).deactivateStale(eq(1L), any(Instant.class));
+        verify(writer).publish(eq(1L), any(), any(Instant.class));
         assertEquals(Warehouse.STATUS_OK, warehouse.getLastSyncStatus());
         assertEquals(80, warehouse.getProductCount());
     }
@@ -86,7 +85,7 @@ class CatalogSyncServiceTest {
 
         service.sync(1L);
 
-        verify(writer, never()).deactivateStale(any(), any());
+        verify(writer, never()).publish(any(), any(), any());
         assertEquals(Warehouse.STATUS_SUSPICIOUS, warehouse.getLastSyncStatus());
         assertEquals(100, warehouse.getProductCount());
     }
@@ -98,8 +97,19 @@ class CatalogSyncServiceTest {
 
         service.sync(1L);
 
-        verify(writer, never()).deactivateStale(any(), any());
+        verify(writer, never()).publish(any(), any(), any());
         assertEquals(Warehouse.STATUS_FAILED, warehouse.getLastSyncStatus());
         assertEquals(100, warehouse.getProductCount());
+    }
+
+    @Test void interruptedDownloadNeverPublishesEarlyBatches() {
+        doAnswer(inv -> {
+            Consumer<List<ProductData>> consumer = inv.getArgument(1);
+            consumer.accept(List.of(new ProductData("a", "Arroz", null, null, 150, null, null, null)));
+            throw new CatalogUnavailableException("incomplete");
+        }).when(provider).fetchCatalog(eq("bcn1"), any());
+        service.sync(1L);
+        verifyNoInteractions(writer);
+        assertEquals(Warehouse.STATUS_FAILED, warehouse.getLastSyncStatus());
     }
 }

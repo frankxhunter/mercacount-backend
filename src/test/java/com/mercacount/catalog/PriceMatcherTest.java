@@ -48,6 +48,14 @@ class PriceMatcherTest {
                 product(2, "Huevos L", "6Stk.", 140)).quantity());
     }
 
+    @Test void uncertainWeightsConditionalDiscountsAndInvalidFormatsAreNotComparable() {
+        for (String pack : List.of("0,5 ud", "2 x 3 x 100 g", "1,5 x 2 l", "1-2 kg", "1 kg aprox.", "1 kg con cupón"))
+            assertNull(product(2, "Producto", pack, 100).size(), pack);
+        assertNull(product(2, "Manzana a granel", "1 kg", 100).size());
+        assertNull(product(2, "Leche con tarjeta", "1 l", 100).size());
+        assertNull(convert(product(1, "Leche", "1 l", 100), 0, product(2, "Leche", "1 l", 95)));
+    }
+
     @Test void onlyWholePacksAndNoIncompatibleUnits() {
         var source = product(1, "Arroz", "1 kg", 200);
         var target = product(2, "Arroz", "750g", 140);

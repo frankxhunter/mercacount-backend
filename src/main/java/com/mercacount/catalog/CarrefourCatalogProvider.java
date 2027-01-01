@@ -13,6 +13,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
@@ -44,7 +45,7 @@ public class CarrefourCatalogProvider implements CatalogProvider {
             var prices = json.readTree(download("prices.json"));
             if (!meta.equals(json.readTree(download("data-version.json"))))
                 throw new IOException("ORDO version changed during download");
-            var products = parse(meta, data, prices);
+            var products = parse(meta, data, prices, Instant.now());
             for (int i = 0; i < products.size(); i += 250)
                 batchConsumer.accept(products.subList(i, Math.min(i + 250, products.size())));
         } catch (IOException e) {
@@ -57,7 +58,16 @@ public class CarrefourCatalogProvider implements CatalogProvider {
 
     // Los precios diarios se indexan por posición global, incluidas las otras cadenas.
     // Verificamos el catálogo completo antes de entregar el primer lote.
-    List<ProductData> parse(JsonNode meta, byte[] data, JsonNode prices) throws IOException {
+    List<ProductData> parse(JsonNode meta, byte[] data, JsonNode prices, Instant now) throws IOException {
+        Instant generated;
+        try {
+            generated = Instant.parse(prices.path("gen").asText());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new IOException("Missing or invalid ORDO price timestamp", e);
+        }
+        Instant expires = generated.plus(Duration.ofHours(48));
+        if (!expires.isAfter(now) || generated.isAfter(now.plusSeconds(300)))
+            throw new IOException("Invalid ORDO price age");
         if (meta.path("version").asText().isBlank() || !meta.path("version").equals(prices.path("base"))
                 || !prices.path("d").isArray() || !Arrays.equals(PREFIX, Arrays.copyOf(data, PREFIX.length)))
             throw new IOException("Incompatible ORDO data");
@@ -93,7 +103,7 @@ public class CarrefourCatalogProvider implements CatalogProvider {
                         ? images + path : null;
                 products.add(new ProductData(id.group(1), name, null, row.path(3).asText(null), cents,
                         reference > 0 ? reference : null, reference > 0 ? (row.path(10).asInt() == 1 ? "l" : "kg") : null,
-                        image));
+                        image, expires));
             }
             if (parser.currentToken() != JsonToken.END_ARRAY || index != meta.path("products").asInt()
                     || products.isEmpty() || products.size() != meta.path("stores").path(storeId()).asInt())

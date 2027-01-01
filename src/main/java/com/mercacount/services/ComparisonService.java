@@ -38,13 +38,18 @@ public class ComparisonService {
         public Options(Policy policy, Map<Long, Long> choices, List<String> stores) { this(policy, choices, stores, null); }
         public Options(Policy policy, Map<Long, Long> choices) { this(policy, choices, null); }
     }
-    public record Line(Long itemId, Offer original, Match match, boolean remembered, Map<String, Match> matches) {}
+    // Provisional hasta disponer de dos muestras de caja independientes.
+    private static final int MARGIN_CENTS = 5;
+    public record Line(Long itemId, Offer original, Match match, boolean remembered, Map<String, Match> matches,
+                       boolean otherZone, boolean withinMargin) {}
     public record Total(long cents, int count) {
         Total add(Offer offer) { return new Total(cents + offer.totalCents(), count + 1); }
     }
     public record Report(String revision, String name, String lidlStore, int memberCount, int compared,
                          long originalCents, long mercadonaCents, long lidlCents, long optimizedCents, List<Line> lines,
-                         List<String> stores, Map<String, Total> totals, boolean diaPartial, List<String> unavailableStores) {}
+                         List<String> stores, Map<String, Total> totals, boolean diaPartial, List<String> unavailableStores,
+                         Map<String,String> advisoryStores, int marginCents, List<String> optimizedStores,
+                         List<String> rankedStores) {}
     public enum Action { mercadona, lidl, carrefour, dia, optimized, replace }
     public record Apply(@NotNull @Valid Options options, @NotNull UUID revision, @NotNull Action action,
                         @NotNull Set<@NotNull Long> selected) {}
@@ -54,7 +59,32 @@ public class ComparisonService {
         public Preference(Long itemId, Long sourceId, Long targetId) { this(itemId, sourceId, targetId, null, null); }
     }
     private record Context(ShoppingList list, List<Item> active, Map<String,Long> warehouses,
-                           Map<Long,Entry> catalog, List<ListMember> members) {}
+                           Map<Long,Entry> catalog, List<ListMember> members, Map<Long,Long> localized) {
+        long source(Item item) { return localized.getOrDefault(item.getId(), item.getProduct().getId()); }
+    }
+
+    // Only reprice an identical SKU and format. Keep intentionally nearby items separate.
+    private Map<Long,Long> localSources(List<Item> active, Map<String,Long> warehouses) {
+        var localized = new HashMap<Long,Long>();
+        for (var destination : warehouses.entrySet()) {
+            var moved = active.stream().filter(i -> i.getNearbyCode() == null
+                    && destination.getKey().equals(i.getProduct().getWarehouse().getStore())
+                    && !destination.getValue().equals(i.getProduct().getWarehouse().getId())).toList();
+            if (moved.isEmpty()) continue;
+            var ids = moved.stream().map(i -> i.getProduct().getExternalId()).distinct().toList();
+            var local = new HashMap<String,Product>();
+            for (var product : products.findByWarehouseIdAndExternalIdIn(destination.getValue(), ids))
+                local.put(product.getExternalId(), product);
+            for (var item : moved) {
+                var old = item.getProduct();
+                var current = local.get(old.getExternalId());
+                if (current != null && current.isActive() && current.getUnitPriceCents() > 0
+                        && current.getName().equals(old.getName()) && Objects.equals(current.getPackaging(), old.getPackaging()))
+                    localized.put(item.getId(), current.getId());
+            }
+        }
+        return localized;
+    }
 
     public Map<String, Long> warehouses(User user, Long listId) {
         return warehouses(user, listId, null);
@@ -89,14 +119,21 @@ public class ComparisonService {
 
     @Transactional(readOnly = true)
     public Map<Long, ComparisonPrice> searchPrices(User user, Long listId, Long itemId, List<SearchResult> results) {
-        lists.requireMembership(listId, user);
+        var list = lists.requireMembership(listId, user);
         var item = items.findByIdAndListId(itemId, listId).filter(i -> Item.STATE_ACTIVE.equals(i.getState()))
                 .orElseThrow(() -> new BadRequestException("Comparison changed"));
-        var source = PriceMatcher.describe(ProductResponse.from(item.getProduct()));
         var prices = new HashMap<Long, ComparisonPrice>();
+        var zone = ShoppingZone.resolve(user, list);
+        var origin = item.getProduct().getWarehouse();
+        var warehouse = catalog.warehouseFor(zone, origin.getStore());
+        var local = localSources(List.of(item), Map.of(origin.getStore(), warehouse.getId()));
+        var product = local.containsKey(itemId) ? products.findById(local.get(itemId)).orElseThrow() : item.getProduct();
+        if (!product.isActive() || !warehouse.getId().equals(product.getWarehouse().getId())) return prices;
+        var source = PriceMatcher.describe(ProductResponse.from(product));
         for (var p : results) {
             var target = new ProductResponse(p.id(), p.externalId(), p.name(), p.packaging(), p.category(),
-                    p.unitPriceCents(), p.referencePriceCents(), p.referenceFormat(), p.imageUrl(), p.store());
+                    p.unitPriceCents(), p.referencePriceCents(), p.referenceFormat(), p.imageUrl(), p.store(),
+                    p.warehouseCode(), p.consultedAt(), p.validUntil());
             var offer = PriceMatcher.convert(source, item.getQuantity(), PriceMatcher.describe(target));
             if (offer != null) prices.put(p.id(), new ComparisonPrice(offer.size(), offer.quantity(),
                     offer.totalCents(), offer.perUnitCents()));
@@ -125,16 +162,17 @@ public class ComparisonService {
         var active = items.findAllByListIdOrderByCreatedAtDescIdDesc(id).stream()
                 .filter(i -> Item.STATE_ACTIVE.equals(i.getState())).toList();
         var entries = new LinkedHashMap<Long,Entry>();
+        var localized = localSources(active, warehouses);
         if (!active.isEmpty()) {
             var origins = active.stream().map(i -> i.getProduct().getWarehouse().getStore()).distinct().toList();
             if (!warehouses.keySet().containsAll(origins)) throw new BadRequestException("Missing original store");
             var targets = warehouses.entrySet().stream()
                     .filter(e -> origins.size() > 1 || !origins.contains(e.getKey())).map(Map.Entry::getValue).toList();
-            var sources = active.stream().map(i -> i.getProduct().getId()).distinct().toList();
+            var sources = active.stream().map(i -> localized.getOrDefault(i.getId(), i.getProduct().getId())).distinct().toList();
             for (var p : products.comparisonProducts(warehouses.values(), targets, sources))
                 entries.put(p.id(), PriceMatcher.describe(p));
         }
-        return new Context(list, active, warehouses, entries, members.findAllByList(id));
+        return new Context(list, active, warehouses, entries, members.findAllByList(id), localized);
     }
 
     @Transactional(readOnly = true)
@@ -157,6 +195,21 @@ public class ComparisonService {
         }, ctx.list.getId(), user.getId(), ctx.list.getId());
 
         var stores = StoreSelection.ALL.stream().filter(ctx.warehouses::containsKey).toList();
+        var zone = ShoppingZone.resolve(user, ctx.list);
+        var advisory = new LinkedHashMap<String,String>();
+        if (stores.contains("carrefour")) advisory.put("carrefour", "national");
+        if (stores.contains("dia") && zone.postalCode() == null && zone.diaStoreCode() == null)
+            advisory.put("dia", "reference");
+        String label = null;
+        if (stores.contains("lidl")) {
+            var branch = branches.selected(zone.lidlStoreCode(), zone.postalCode());
+            label = branch.label(zone.postalCode(), zone.lidlStoreCode());
+            if (zone.lidlStoreCode() == null && !branch.postalCode().equals(zone.postalCode()))
+                advisory.put("lidl", "reference");
+        }
+        for (String paused : db.queryForList("select store from paused_price_sources order by store", String.class))
+            if (stores.contains(paused)) advisory.put(paused, "paused");
+        var optimizedStores = new LinkedHashSet<String>();
         var catalogs = ctx.catalog.values().stream().collect(java.util.stream.Collectors.groupingBy(e -> e.product().store()));
         var totals = new LinkedHashMap<String,Total>();
         stores.forEach(s -> totals.put(s, new Total(0,0)));
@@ -165,9 +218,10 @@ public class ComparisonService {
         var lines = new ArrayList<Line>();
         var revision = new StringBuilder().append(ctx.list.getId()).append(ctx.list.getName()).append(ctx.list.getDefaultStore()).append(ctx.list.getZone())
                 .append(ctx.members.stream().map(m -> m.getUser().getId()).sorted().toList());
+        revision.append(advisory).append(label).append(MARGIN_CENTS);
         for (String store : stores) revision.append(store).append(ctx.warehouses.get(store));
         for (Item item : ctx.active) {
-            Long source = item.getProduct().getId();
+            Long source = ctx.source(item);
             Entry from = ctx.catalog.get(source);
             int quantity = item.getQuantity();
             Long manual = options.choices.get(item.getId());
@@ -185,7 +239,7 @@ public class ComparisonService {
                     if (from != null) totals.put(store, totals.get(store).add(current));
                     continue;
                 }
-                var key = new Pair(source, ctx.warehouses.get(store));
+                var key = new Pair(item.getProduct().getId(), ctx.warehouses.get(store));
                 Long chosen = personal.get(key);
                 if (options.policy == Policy.exact && chosen != null && chosen > 0) chosen = null;
                 if (chosen != null) remembered = true;
@@ -204,16 +258,29 @@ public class ComparisonService {
                 if (candidate.selected() != null) totals.put(store, totals.get(store).add(candidate.selected()));
                 revision.append(store).append(candidate.status()).append(candidate.selected());
             }
+            boolean otherZone = from == null && !ctx.warehouses.get(origin).equals(item.getProduct().getWarehouse().getId());
+            var local = matches.entrySet().stream().filter(e -> !advisory.containsKey(e.getKey()))
+                    .map(Map.Entry::getValue).toList();
             Match match = best(matches.values(), manual);
-            lines.add(new Line(item.getId(), current, match, remembered, matches));
+            if (match.selected() != null && (advisory.containsKey(origin)
+                    || advisory.containsKey(match.selected().product().store()))) {
+                match = advisory.containsKey(origin) || manual != null
+                        ? new Match("review", null, match.alternatives()) : best(local, null);
+                if (match.selected() == null) match = new Match("review", null, match.alternatives());
+            }
+            boolean close = match.selected() != null
+                    && Math.abs(current.totalCents() - match.selected().totalCents()) < MARGIN_CENTS;
+            lines.add(new Line(item.getId(), current, match, remembered, matches, otherZone, close));
             Offer target = match.selected();
-            revision.append('|').append(item.getId()).append(current).append(match.status()).append(target)
+            revision.append('|').append(item.getId()).append(':').append(item.getProduct().getId()).append(current).append(match.status()).append(target)
                     .append(item.getKind()).append(item.getRecurrenceEvery()).append(item.getRecurrenceUnit())
                     .append(item.getParticipantIds().stream().sorted().toList());
             if (target == null) continue;
             compared++;
             original += current.totalCents();
-            optimized += Math.min(current.totalCents(), target.totalCents());
+            var preferred = !close && target.totalCents() < current.totalCents() ? target : current;
+            optimized += preferred.totalCents();
+            optimizedStores.add(preferred.product().store());
             // Legacy totals cover only the common Mercadona/Lidl subset.
             Offer m = offerAt(origin, current, matches, "mercadona");
             Offer l = offerAt(origin, current, matches, "lidl");
@@ -222,15 +289,16 @@ public class ComparisonService {
                 lidl += l.totalCents();
             }
         }
-        String label = null;
-        if (stores.contains("lidl")) {
-            var zone = ShoppingZone.resolve(user, ctx.list);
-            var branch = branches.selected(zone.lidlStoreCode(), zone.postalCode());
-            label = branch.label(zone.postalCode(), zone.lidlStoreCode());
-        }
+        var ranked = stores.stream().filter(s -> !advisory.containsKey(s))
+                .sorted(Comparator.comparingLong(s -> totals.get(s).cents())).toList();
+        if (partial || !unavailable.isEmpty() || ranked.size() < 2 || lines.isEmpty()
+                || lines.stream().anyMatch(l -> advisory.containsKey(l.original.product().store())
+                    || l.original.size() == null || l.otherZone)
+                || ranked.stream().anyMatch(s -> totals.get(s).count() != lines.size()))
+            ranked = List.of();
         return new Report(UUID.nameUUIDFromBytes(revision.toString().getBytes(StandardCharsets.UTF_8)).toString(),
                 ctx.list.getName(), label, ctx.members.size(), compared, original, mercadona, lidl, optimized, lines,
-                stores, totals, partial, unavailable);
+                stores, totals, partial, unavailable, advisory, MARGIN_CENTS, List.copyOf(optimizedStores), ranked);
     }
 
     private static Offer offerAt(String origin, Offer current, Map<String,Match> matches, String store) {
@@ -256,7 +324,7 @@ public class ComparisonService {
     public void remember(User user, Long id, Map<String,Long> warehouses, Preference request) {
         Context ctx = context(user, id, warehouses);
         var item = ctx.active.stream().filter(i -> i.getId().equals(request.itemId)
-                && i.getProduct().getId().equals(request.sourceId)).findFirst()
+                && ctx.source(i) == request.sourceId).findFirst()
                 .orElseThrow(() -> new BadRequestException("Comparison changed"));
         Entry source = ctx.catalog.get(request.sourceId);
         if (source == null) throw new BadRequestException("Comparison changed");
@@ -274,18 +342,19 @@ public class ComparisonService {
             if (target != null && !store.getKey().equals(target.product().store())) continue;
             if (request.targetId == null) {
                 db.update("delete from product_preferences where user_id=? and source_id=? and target_warehouse_id=?",
-                        user.getId(), request.sourceId, store.getValue());
+                        user.getId(), item.getProduct().getId(), store.getValue());
             } else {
                 db.update("""
                         insert into product_preferences(user_id,source_id,target_warehouse_id,target_id) values(?,?,?,?)
                         on conflict(user_id,source_id,target_warehouse_id) do update set target_id=excluded.target_id
-                        """, user.getId(), request.sourceId, store.getValue(), request.targetId == 0 ? null : request.targetId);
+                        """, user.getId(), item.getProduct().getId(), store.getValue(), request.targetId == 0 ? null : request.targetId);
             }
         }
     }
 
     @Transactional
     public Result apply(User user, Long id, Map<String,Long> warehouses, Apply request) {
+        db.queryForList("select id from items where list_id=? order by id for update", Long.class, id);
         Context ctx = context(user, id, warehouses);
         Report report = calculate(user, ctx, request.options, false, List.of());
         if (!report.revision.equals(request.revision.toString())) throw new BadRequestException("Comparison changed");
@@ -317,12 +386,20 @@ public class ComparisonService {
             if ("unavailable".equals(line.match.status())) continue;
             if (replace && !request.selected.contains(source.getId())) continue;
             Offer choice = alternative;
-            if (optimize && (alternative == null || alternative.totalCents() >= line.original.totalCents())) {
+            if (optimize && (line.withinMargin || alternative == null || alternative.totalCents() >= line.original.totalCents())) {
                 choice = line.original;
             } else if (!replace && !optimize) {
                 choice = offerAt(line.original.product().store(), line.original, line.matches, store);
             }
             if (choice == null) continue;
+            for (var offer : List.of(line.original, choice)) {
+                if (!Boolean.TRUE.equals(db.queryForObject("""
+                        select exists(select 1 from products where id=? and active and unit_price_cents=?
+                          and last_synced_at=? and (valid_until is null or valid_until>clock_timestamp()) for share)
+                        """, Boolean.class, offer.product().id(), offer.product().unitPriceCents(),
+                        java.sql.Timestamp.from(offer.product().consultedAt()))))
+                    throw new BadRequestException("Comparison changed");
+            }
             Item item = source;
             if (!replace) {
                 item = new Item();

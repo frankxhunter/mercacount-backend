@@ -72,6 +72,19 @@ class OrderSharesTest {
     }
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
+    void receiptCorrectionChangesSharesAndOnlyAggregatesTheUnitDifference() throws Exception {
+        db.update("delete from receipt_price_stats where store='mercadona'");
+        var corrected = BODY.replace("\"quantity\":2", "\"quantity\":2,\"unitPriceCents\":125").replace("162", "210");
+        mvc.perform(post(BASE + "orders").header(AUTHORIZATION, bearer).contentType("application/json").content(corrected))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.totalCents").value(285));
+        mvc.perform(get(BASE + "balances").header(AUTHORIZATION, bearer))
+                .andExpect(jsonPath("$[?(@.userId == -802)].balanceCents").value(org.hamcrest.Matchers.contains(-245)));
+        assertEquals(101, db.queryForObject("select unit_price_cents from products where id=-801", Integer.class));
+        assertEquals(24, db.queryForObject("select signed_cents from receipt_price_stats where store='mercadona'", Integer.class));
+    }
+
+    @Test
     void rejectsInvalidTotalsNegativeAmountsAndNonMembers() throws Exception {
         for (String invalid : java.util.List.of(BODY.replace("162", "161"), BODY.replace("40,", "-1,").replace("162", "203"),
                 BODY.replace("-802", "-803"), BODY.replace(":35}", ":36}"))) {

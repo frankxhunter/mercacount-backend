@@ -3,7 +3,6 @@ package com.mercacount.services;
 import com.mercacount.models.ShoppingZone;
 import com.mercacount.models.StoreSelection;
 import com.mercacount.catalog.DiaSearch;
-import com.mercacount.catalog.ProductData;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
@@ -102,9 +101,10 @@ public class CatalogService {
                 && results.getContent().stream().noneMatch(p -> "lidl".equals(p.store()))
                 && lookupSlot.tryAcquire()) {
             try {
+                Instant started = Instant.now();
                 var extra = lidl.lookup(branch.getCode(), lookup);
                 if (!extra.isEmpty()) {
-                    writer.upsertBatch(branch.getId(), extra, java.time.Instant.now());
+                    writer.upsertBatch(branch.getId(), extra, started);
                     results = search.rank(products.candidates(ids, user.getId()), pageable, similarity, affinity);
                 }
             } finally {
@@ -136,12 +136,17 @@ public class CatalogService {
         return complete;
     }
 
+    boolean refreshDiaPrices(Warehouse warehouse, String term) {
+        return refreshDia(warehouse, term) == DiaStatus.OK;
+    }
+
     private DiaStatus refreshDia(Warehouse warehouse, String term) {
         if (term.length() < 3 || term.length() > 100) return DiaStatus.OK;
         try {
             return diaQueries.get(warehouse.getCode() + ":" + term, key -> {
                 if (!diaSlots.tryAcquire()) throw new IllegalStateException("Dia busy");
-                List<ProductData> batch;
+                DiaSearch.Result batch;
+                Instant started = Instant.now();
                 try {
                     batch = dia.lookup(term, warehouse.getCode());
                 } catch (DiaSearch.NoDelivery ignored) {
@@ -149,8 +154,8 @@ public class CatalogService {
                 } finally {
                     diaSlots.release();
                 }
-                if (!batch.isEmpty()) writer.upsertBatch(warehouse.getId(), batch, Instant.now());
-                return DiaStatus.OK;
+                if (!batch.items().isEmpty()) writer.upsertBatch(warehouse.getId(), batch.items(), started);
+                return batch.complete() ? DiaStatus.OK : DiaStatus.UNAVAILABLE;
             });
         } catch (IllegalStateException unavailable) {
             return DiaStatus.UNAVAILABLE;

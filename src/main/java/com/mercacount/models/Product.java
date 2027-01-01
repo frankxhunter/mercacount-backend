@@ -65,7 +65,8 @@ public class Product {
 
     /** Copia los datos de la tienda y reactiva el producto si había desaparecido. */
     public void apply(ProductData d, Instant syncTime) {
-        this.validUntil = d.validUntil();
+        Instant limit = syncTime.plus(java.time.Duration.ofHours("dia".equals(warehouse.getStore()) ? 24 : 48));
+        this.validUntil = d.validUntil() != null && d.validUntil().isBefore(limit) ? d.validUntil() : limit;
         this.name = d.name();
         this.searchName = TextNormalizer.normalize(d.name());
         this.packaging = d.packaging();

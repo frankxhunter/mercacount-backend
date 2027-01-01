@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class CarrefourCatalogProviderTest {
     private final CarrefourCatalogProvider provider = new CarrefourCatalogProvider();
     private final ObjectMapper json = new ObjectMapper();
+    private static final java.time.Instant NOW = java.time.Instant.parse("2027-01-01T10:00:00Z");
     private static final String META = """
             {"version":"v1","products":3,"stores":{"carrefour":2}}
             """;
@@ -24,11 +25,12 @@ class CarrefourCatalogProviderTest {
 
     @Test void appliesDailyChangesUsingGlobalPositions() throws Exception {
         var products = provider.parse(json.readTree(META), DATA, json.readTree("""
-                {"base":"v1","d":[[1,2.38,1.19]]}
-                """));
+                {"gen":"2027-01-01T10:00:00+01:00","base":"v1","d":[[1,2.38,1.19]]}
+                """), NOW);
         assertEquals(2, products.size());
         var milk = products.getFirst();
         assertEquals("R-123", milk.externalId());
+        assertEquals(NOW.plusSeconds(47 * 3600), milk.validUntil());
         assertEquals(238, milk.unitPriceCents());
         assertEquals(119, milk.referencePriceCents());
         assertEquals("l", milk.referenceFormat());
@@ -39,10 +41,11 @@ class CarrefourCatalogProviderTest {
 
     @Test void rejectsIncompleteOrMismatchedData() throws Exception {
         var prices = json.readTree("""
-                {"base":"v1","d":[]}
+                {"gen":"2027-01-01T10:00:00+01:00","base":"v1","d":[]}
                 """);
-        assertThrows(IOException.class, () -> provider.parse(json.readTree(META.replace("v1","v2")), DATA, prices));
-        assertThrows(IOException.class, () -> provider.parse(json.readTree(META.replace(":2",":3")), DATA, prices));
+        assertThrows(IOException.class, () -> provider.parse(json.readTree(META), DATA, prices, NOW.plusSeconds(47 * 3600)));
+        assertThrows(IOException.class, () -> provider.parse(json.readTree(META.replace("v1","v2")), DATA, prices, NOW));
+        assertThrows(IOException.class, () -> provider.parse(json.readTree(META.replace(":2",":3")), DATA, prices, NOW));
     }
 
     @Test
