@@ -303,3 +303,15 @@ semantic/.venv/bin/python semantic/embed.py
 Con Docker Compose se puede usar `docker compose -f docker-compose.yml -f compose.semantic.yml up -d --build backend semantic`. El servicio escucha en el bucle local del backend. La opción `CATALOG_EMBED_URL` apunta por defecto a `http://127.0.0.1:8765/embed`. Usa un valor vacío para deshabilitarlo. El índice se reconstruye al iniciar en memoria y se refresca cada minuto. El primer arranque puede tardar según el catálogo. Se puede montar un índice JSONL de pares [nombre normalizado, vector de 384 valores] del mismo modelo mediante CATALOG_VECTORS en el contenedor. Las consultas esperan hasta 350 ms al modelo. Si falla, se aplican las reglas de texto y categorías.
 
 Con PostgreSQL de pruebas y el servicio local activos, ejecuta `TEST_EMBED_URL=http://127.0.0.1:8765/embed mvn test` para incluir la comprobación de similitud con el modelo real.
+
+## Uso de las listas
+
+Desde la raíz del backend, ejecuta `psql -X -v ON_ERROR_STOP=1 -f tools/shopping_metrics.sql` con una conexión local de lectura. [El informe](tools/shopping_metrics.sql) agrupa por lunes UTC de creación desde V25. Solo incluye listas conservadas. Es interno y no atribuye altas a la web pública.
+
+- `created_lists` incluye copias y listas posteriores. `repeat_purchase_lists` cuenta las que conservan al menos dos pedidos, sin plazo fijo.
+- `eligible_first_lists` cuenta primeras listas con siete días completos. Divide `shared` entre ese total para medir dos aportantes distintos durante esos siete días. `single_contributor` cuenta un único aportante, aunque haya más miembros. La suma de ambos mide listas iniciadas. Las invitaciones por sí solas no cuentan.
+- La segunda aportación de una persona distinta inicia el seguimiento. Divide `returned_w2` entre `eligible_w2` y `returned_w4` entre `eligible_w4`. Cada denominador exige 14 o 28 días completos desde la activación. Los retornos son altas de artículos o cierres en los días 8–14 y 22–28, en bloques de 24 horas. Las reactivaciones automáticas modifican filas existentes y no cuentan. Sin denominador, deja la tasa sin calcular.
+
+[V25](src/main/resources/db/migration/V25__shopping_metrics.sql) conserva indicadores en la cuenta, la pertenencia y la lista, y el instante de activación en la lista. Se eliminan con sus filas. Si el primer aportante sale antes de que participe otro, se pierde su marca de miembro. Los creadores que ya no conservaban listas al migrar pueden figurar como nuevos. Un cambio de propietario posterior conserva la clasificación original. Cada lista es una aproximación al hogar.
+
+En una base **desechable vacía** ya migrada, ejecuta `psql -X -f tools/test_shopping_metrics.sql` desde la raíz para comprobar las ventanas, las compras y las recurrencias.
